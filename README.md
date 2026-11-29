@@ -207,11 +207,17 @@ Os nomes das tabelas vêm de `src/common/config.py` (fonte única de verdade) e 
 
 O projeto inclui o projeto dbt **`dbt_multas`** como camada analítica complementar, consumindo as tabelas do pipeline:
 
-- **Models**: `quantity_municipios` (silver) · `quantity_per_vehicle_type`, `percentage_per_vehicle`, `quantity_per_month_paid` (gold);
+- **Models**: `quantity_municipios` (silver) · `quantity_per_vehicle_type`, `percentage_per_vehicle`, `quantity_per_month_paid`, `variation_per_municipality`, `top_variation_infractions` (gold);
 - **Macros**: `sum_columns` (soma dinâmica de colunas);
 - **Tests dbt**: unicidade (ex.: `TIPO_VEICULO` em `quantity_per_vehicle_type`) e campos obrigatórios não nulos.
 
 A execução é feita pelo notebook em `notebook_qa/`, com logs versionados em `notebook_qa/logs/`.
+
+###  Análises de variação mensal (SQL standalone)
+
+Os arquivos de variação mensal (`variation_per_municipality`, `top_variation_infractions` e `fines_pct_variation`) foram convertidos dos templates dbt (Jinja) para **SQL standalone**, executáveis diretamente no editor SQL do Databricks — o editor não interpreta `{{ source(...) }}` / `{% macro %}`. Eles consultam `workspace.multas_analytics.gold_multas` e `municipios` pelo nome completo, os meses saem como texto `yyyy-MM` e cada cabeçalho documenta os literais ajustáveis (código da infração, limiar de variação, base mínima, status).
+
+**Convenção de status**: os **models** de variação (`variation_per_municipality`, `top_variation_infractions`) consideram **somente multas pagas** (`STATUS = 'PAGA'`); a **macro** `fines_pct_variation` não filtra por status (pagas e vencidas), com o filtro opcional documentado no próprio cabeçalho.
 
 ---
 
