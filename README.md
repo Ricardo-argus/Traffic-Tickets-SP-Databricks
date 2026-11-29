@@ -1,4 +1,4 @@
-#  Multas de Trânsito do Estado de São Paulo — Pipeline Data Lakehouse Medallion
+#  Multas de Trânsito do Estado de São Paulo — Pipeline Data Lakehouse 
 
 Pipeline de dados **ponta a ponta** que processa dados públicos de multas de trânsito **pagas** e **vencidas** de todos os municípios do Estado de São Paulo, seguindo a **arquitetura Medallion (Bronze → Silver → Gold)** sobre **Databricks + Delta Lake**, com transformações em **PySpark**, métricas analíticas em **SQL**, camada analítica complementar em **dbt** e qualidade de código garantida por uma suíte de **27 testes pytest**.
 
