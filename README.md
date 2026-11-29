@@ -1,4 +1,4 @@
-#  Multas de Trânsito do Estado de São Paulo — Pipeline Delta Lake Medallion
+#  Multas de Trânsito do Estado de São Paulo — Pipeline Data Lakehouse Medallion
 
 Pipeline de dados **ponta a ponta** que processa dados públicos de multas de trânsito **pagas** e **vencidas** de todos os municípios do Estado de São Paulo, seguindo a **arquitetura Medallion (Bronze → Silver → Gold)** sobre **Databricks + Delta Lake**, com transformações em **PySpark**, métricas analíticas em **SQL**, camada analítica complementar em **dbt** e qualidade de código garantida por uma suíte de **27 testes pytest**.
 
@@ -7,7 +7,7 @@ Pipeline de dados **ponta a ponta** que processa dados públicos de multas de tr
 | **Volume processado** | ~2,1 milhões de registros brutos (1.350.117 multas pagas + 749.059 vencidas) |
 | **Período dos dados** | Novembro/2025 a Agosto/2026 (snapshots mensais) |
 | **Tabelas geradas** | 3 Bronze · 4 Silver · 1 Gold + 4 tabelas de métricas + 1 export parquet |
-| **Testes** | 27 testes pytest (camadas bronze, silver e gold) + testes dbt |
+| **Testes** | 27 testes pytest (camadas bronze, silver e gold) + testes dbt + gate de qualidade Great Expectations (9 tabelas) |
 
 ---
 
@@ -38,6 +38,7 @@ Este é um projeto de **portfólio em Data Engineering**, desenvolvido para demo
 | **Delta Lake** | Formato de armazenamento de todas as tabelas (ACID, schema evolution) |
 | **dbt** | Camada analítica complementar e testes de qualidade |
 | **pytest** | Testes unitários e de regras de negócio |
+| **Great Expectations** | Validação de qualidade de dados — gate pós-Gold (9 tabelas) |
 | **Git / GitHub** | Versionamento |
 
 ---
@@ -56,6 +57,8 @@ Silver  — tratamento (src/silver_pipeline) → silver_pagas · silver_vencidas
       ▼
 Gold    — métricas  (src/gold_pipeline)    → 4 tabelas de métricas + parquet de infrações graves
       │
+      ▼
+Qualid. — validação (src/data_quality)  → gate Great Expectations (9 tabelas)
       ▼
 dbt     — analítico (dbt/)                  → models silver/gold + testes de qualidade
       │
@@ -117,7 +120,8 @@ Traffic-Tickets-SP-Databricks/
 │   │   └── io_delta.py         #   escrita Delta (overwrite + overwriteSchema) e métricas via SQL
 │   ├── bronze_pipeline/        # bronze_lake.py — CSV → Delta
 │   ├── silver_pipeline/        # silver_lake.py — regras de negócio e grain
-│   └── gold_pipeline/          # gold_lake.py — métricas SQL + parquet
+│   ├── gold_pipeline/          # gold_lake.py — métricas SQL + parquet
+│   └── data_quality/          # gx_validation.py — gate de qualidade Great Expectations
 ├── tests/                      # suíte pytest (27 testes) — ver tests/README.md
 ├── .env.example                # template de configuração — copie para .env
 ├── .gitignore
@@ -146,6 +150,7 @@ Os pipelines devem ser executados **na ordem** (cada camada consome a anterior):
 1. src/bronze_pipeline/bronze_lake.py
 2. src/silver_pipeline/silver_lake.py
 3. src/gold_pipeline/gold_lake.py
+4. src/data_quality/gx_validation.py   # opcional — gate de qualidade (Great Expectations)
 ```
 
 Cada script pode ser executado como arquivo no Databricks (o `sys.path` é resolvido a partir da localização do próprio arquivo — portável entre usuários e pastas). As tabelas são gravadas no schema **`multas_analytics`** (catálogo `workspace`) — tudo centralizado em `src/common/config.py`.
@@ -163,6 +168,38 @@ A suíte pytest em `tests/` cobre as três camadas — **27 testes, todos passan
 - **Gold**: as regras de negócio do SQL **executadas de verdade** contra DataFrames toy (thresholds 50.000/20.000, janela de datas, filtro `VENCIDA`/`PAGA`), o registro de métricas (`METRICS`) e o export parquet.
 
 Os testes **nunca escrevem** nas tabelas reais: usam temp views descartáveis e o `tmp_path` do pytest. Instruções de execução (local e Databricks) em [`tests/README.md`](tests/README.md).
+
+---
+
+##  Qualidade de Dados — Great Expectations
+
+Além das constraints de DDL e dos testes do dbt, o projeto tem um **gate de qualidade de dados** com **Great Expectations** — o script `src/data_quality/gx_validation.py` roda depois do Gold, valida **9 tabelas** e devolve **exit code 1** se qualquer expectativa falhar, podendo gatear um job logo após o `gold_lake.py`.
+
+**Expectativas por camada:**
+
+| Camada | O que valida |
+| --- | --- |
+| **Bronze** (`multas_pagas`, `multas_vencidas`) | Tabela não vazia; `ID_MUNICIPIO`, `CODIGO_INFRACAO`, `UF_PLACA_VEICULO` e `ANO` não nulos; código no formato `<código>-<desdobramento>` (ex.: `5010-0`); `ANO` entre 2024 e 2030. Nulos em `MUNICIPIO` **não** são afirmados — o caso do ID 7261 é um problema conhecido da fonte, tratado no Silver |
+| **Silver** (`silver_pagas`, `silver_vencidas`) | `MUNICIPIO` **não nulo** (o tripwire que detectaria uma regressão do filtro do bug 7261); grain de 8 colunas **único**; `QUANTIDADE ≥ 0`; `MES` 1–12; `STATUS` fixo por tabela |
+| **Gold** (`gold_multas`) | Grain de 7 colunas único; chaves não nulas; **integridade referencial** — `ID_TIPO_VEICULO` e `ID_CATEGORIA_VEICULO` precisam existir nas dimensões (value sets lidos ao vivo); `STATUS` ∈ (`PAGA`, `VENCIDA`) |
+| **Dimensões / referência** | `municipios`, `tipos_veiculo`, `categorias_veiculo`: chave única e não nula + descrição não nula; `infracoes_codes`: tabela não vazia |
+
+**Como executar** (requer `%pip install great-expectations` no compute):
+
+```text
+python src/data_quality/gx_validation.py                        # exit 1 se algo falhar
+MULTAS_GX_SOFT_FAIL=1 python src/data_quality/gx_validation.py # modo somente relatório
+```
+
+**Como o script funciona por dentro** (fluxo GX 1.x, um por tabela, em `run_suite()`):
+
+1. `spark.table(...)` lê a tabela Delta como DataFrame;
+2. `ctx.data_sources.add_spark()` + `add_dataframe_asset()` registram a fonte Spark;
+3. `add_batch_definition_whole_dataframe()` define o lote = a tabela inteira;
+4. `ExpectationSuite` + `ValidationDefinition` + `Checkpoint` ligam 1 asset a 1 conjunto de regras e empacotam a execução;
+5. `checkpoint.run(batch_parameters={"dataframe": df})` executa e devolve métricas por expectativa (`unexpected_count`) — falhas viram relatório, não exceções; quem decide abortar é o `main()` (exit code).
+
+Os nomes das tabelas vêm de `src/common/config.py` (fonte única de verdade) e o `main()` carrega os IDs reais das dimensões para checar integridade referencial contra o estado atual dos dados. Última verificação de execução: **9/9 tabelas passaram**.
 
 ---
 
