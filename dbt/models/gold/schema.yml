@@ -44,3 +44,42 @@ models:
         description: "Total de multas por tipo de veículo"
         tests:
           - not_null
+  - name: variation_per_municipality
+    description: "Municípios com variação mensal >= 30% nas multas do código de infração 5010 (grain: município + mês)"
+    columns:
+      - name: ID_MUNICIPIO
+        description: "Chave do município (dimensão municipios)"
+        tests:
+          - not_null
+      - name: MES
+        description: "Mês da variação (comparado com o último mês anterior com dados)"
+        tests:
+          - not_null
+      - name: VARIACAO_PCT
+        description: "Variação percentual vs. mês anterior (positiva = alta, negativa = queda)"
+        tests:
+          - not_null
+  - name: top_variation_infractions
+    description: "Top 15 códigos de infração por número de variações mensais >= 30% (base mínima de 50 multas no mês anterior), com o mês de pico e o mês de comparação"
+    columns:
+      - name: CODIGO_INFRACAO
+        description: "Código da infração no formato <código>-<desdobramento>"
+        tests:
+          - not_null
+          - unique
+      - name: MES_ALTERACAO
+        description: "Mês em que a variação ocorreu (pico do código)"
+        tests:
+          - not_null
+      - name: MES_COMPARACAO
+        description: "Mês anterior usado como base da comparação"
+        tests:
+          - not_null
+      - name: MUNICIPIOS_AFETADOS
+        description: "Municípios que cruzaram 30% no mês de pico"
+        tests:
+          - not_null
+      - name: CASOS_TOTAIS
+        description: "Total de variações >= 30% do código em todos os meses (usado no ranking)"
+        tests:
+          - not_null
