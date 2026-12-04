@@ -1,4 +1,4 @@
-"""Unit tests for the silver layer pure transformations."""
+# Unit tests for the silver layer pure transformations.
 
 from conftest import FINE_COLUMNS
 from silver_pipeline.silver_lake import (
@@ -19,9 +19,8 @@ from silver_pipeline.silver_lake import (
     rename_overdue_columns,
 )
 
-
+#Toy fines DataFrame at the bronze grain plus QUANTIDADE
 def make_fines(spark, rows):
-    """Toy fines DataFrame at the bronze grain plus QUANTIDADE."""
     return spark.createDataFrame(rows, FINE_COLUMNS + ", QUANTIDADE INT")
 
 

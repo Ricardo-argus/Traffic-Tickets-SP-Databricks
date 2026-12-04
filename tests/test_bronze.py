@@ -1,4 +1,4 @@
-"""Unit tests for the bronze layer: column sanitization, strict schema, CSV read."""
+#Unit tests for the bronze layer: column sanitization, strict schema, CSV read
 
 from bronze_pipeline.bronze_lake import (
     SCHEMA_PAID,

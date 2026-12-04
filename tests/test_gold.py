@@ -1,10 +1,4 @@
-"""Unit tests for the gold layer: SQL business rules and the parquet export.
-
-The two SQL metrics that only reference the `gold` temp view (by vehicle and
-paid-by-vehicle) are executed behaviorally against toy DataFrames; the SQL
-that joins real Delta tables (municipalities, infraction codes) is pinned by
-asserting its business-rule literals.
-"""
+#Unit tests for the gold layer: SQL business rules and the parquet export.
 
 from types import SimpleNamespace
 

@@ -37,8 +37,7 @@ FINE_COLUMNS = (
     "MES INT, ANO INT"
 )
 
-
+#Shared SparkSession for the whole test run (no stop: reused across suites)
 @pytest.fixture(scope="session")
 def spark():
-    """Shared SparkSession for the whole test run (no stop: reused across suites)."""
     return SparkSession.builder.appName("TrafficTicketsSP-tests").getOrCreate()
