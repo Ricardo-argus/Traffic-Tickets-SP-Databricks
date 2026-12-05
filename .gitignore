@@ -24,3 +24,6 @@ notebooks_QA/logs/
 # Ignorar arquivos do sistema
 .DS_Store
 Thumbs.db
+
+# Ignorar estado local dos Declarative Automation Bundles
+.bundle/
