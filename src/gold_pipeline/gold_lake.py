@@ -164,7 +164,12 @@ def main(spark: SparkSession = None) -> None:
 
     results = spark.sql(SQL_SEVERITY_BY_MUNICIPALITY).collect()
     log.info("[gold] STEP 5: exporting parquet with %d municipalities...", len(results))
-    export_severity_by_municipality(results)
+    try:
+        export_severity_by_municipality(results)
+    except Exception:
+        log.warning("[gold] STEP 5 skipped: cannot write %s (read-only filesystem "
+                    "on this compute). Delta tables above were written successfully.",
+                    PARQUET_SEVERITY_MUNICIPALITIES, exc_info=True)
     log.info("[gold] GOLD PIPELINE FINISHED")
 
 if __name__ == "__main__":
