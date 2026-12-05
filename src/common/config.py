@@ -10,19 +10,14 @@ from pathlib import Path
 
 CATALOG = os.getenv("MULTAS_CATALOG", "multas_analytics")
 
-# -----------------------------------------------------------------------------
-# File paths (source CSVs and exported parquet) — the repo's data/ by default
-# -----------------------------------------------------------------------------
+# File paths (source CSVs and exported parquet) 
 DATA_DIR = os.getenv("MULTAS_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data"))
 CSV_PAID = f"{DATA_DIR}/multas_pagas_*.csv"
 CSV_OVERDUE = f"{DATA_DIR}/multas_vencidas_*.csv"
 CSV_INFRACTIONS = f"{DATA_DIR}/tabela-codigo-infracoes-renainf.csv"
 PARQUET_SEVERITY_MUNICIPALITIES = f"{DATA_DIR}/multas_gravidade_per_municipality.parquet"
 
-# -----------------------------------------------------------------------------
 # Delta tables — 2-part names (schema.table):
-# schema `multas_analytics` in the `workspace` catalog, exactly as the current scripts use
-# -----------------------------------------------------------------------------
 TBL_BRONZE_PAID = f"{CATALOG}.multas_pagas"
 TBL_BRONZE_OVERDUE = f"{CATALOG}.multas_vencidas"
 TBL_BRONZE_INFRACTIONS = f"{CATALOG}.infracoes_codes"
