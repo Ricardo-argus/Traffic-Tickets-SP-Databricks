@@ -1,0 +1,29 @@
+# DAB for the Traffic Tickets SP project.
+
+# Orchestrates the full medallion flow on serverless compute
+
+bundle:
+  name: traffic_tickets_sp
+
+include:
+  - resources/*.yml
+
+# Only what the job tasks need is uploaded to the deployment folder.
+sync:
+  include:
+    - src
+    - data
+    - dbt
+  exclude:
+    - .git
+    - .env
+    - dbt/target
+    - dbt/logs
+    - dbt/profiles.yml
+    - tests
+    - notebook_qa
+
+targets:
+  dev:
+    default: true
+    mode: development
