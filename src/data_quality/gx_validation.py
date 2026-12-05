@@ -1,6 +1,7 @@
-# Data quality gate with Great Expectations (GX 1.x) for the traffic-tickets lakehouse.
+# Data quality gate with Great Expectations for the traffic-tickets lakehouse.
 import os
 import sys
+import great_expectations as gx
 from pathlib import Path
 
 try:
@@ -29,7 +30,7 @@ log = setup_logging("gx_validation")
 
 exp = gx.expectations
 
-# Infraction codes are "<code>-<desdobramento>" strings, e.g. "5010-0"
+# Infraction codes are "<code>-<desdobramento>" strings
 REGEX_CODIGO_INFRACAO = r"^[0-9]+-[0-9]+$"
 
 # Guardrail range: the data currently covers 2025-2026; widen here when new data arrives
@@ -37,7 +38,7 @@ ANO_MIN, ANO_MAX = 2024, 2030
 
 STATUS_VALUES = ("PAGA", "VENCIDA")
 
-# Silver grain: one row per municipality x infraction x plate UF x vehicle type x vehicle category x month x year (after the groupBy in silver_lake).
+# Silver grain
 SILVER_GRAIN = (
     "ID_MUNICIPIO",
     "MUNICIPIO",
@@ -49,7 +50,7 @@ SILVER_GRAIN = (
     "ANO",
 )
 
-# Gold grain: silver grain with the vehicle strings replaced by their surrogate keys and MES/ANO collapsed into DATA.
+# Gold grain
 GOLD_GRAIN = (
     "ID_MUNICIPIO",
     "CODIGO_INFRACAO",
@@ -61,7 +62,7 @@ GOLD_GRAIN = (
 )
 
 
-# Bronze: raw landing checks. MUNICIPIO nulls are a KNOWN source issue identified in CSV data
+# Bronze: raw data checks
 def bronze_expectations():    return [
         exp.ExpectTableRowCountToBeBetween(min_value=1),
         exp.ExpectColumnValuesToNotBeNull(column="ID_MUNICIPIO"),
@@ -246,4 +247,6 @@ def main(spark: SparkSession = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    _exit_code = main()
+    if _exit_code:
+        sys.exit(_exit_code)
