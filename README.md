@@ -91,7 +91,7 @@ Tabelas geradas: `silver_pagas` (241.797), `silver_vencidas` (144.365), `municip
 
 ###  Gold — Métricas e Agregações
 
-Quatro tabelas de métricas construídas em SQL sobre a `gold_multas` + um export em parquet:
+Quatro tabelas de métricas construídas em SQL sobre a `gold_multas` + um export em parquet. Todas gravadas no mesmo schema **`multas_analytics`** (catálogo `workspace`) das demais tabelas:
 
 | Métrica | Regra de negócio |
 | --- | --- |
@@ -153,7 +153,7 @@ Os pipelines devem ser executados **na ordem** (cada camada consome a anterior):
 4. src/data_quality/gx_validation.py   # opcional — gate de qualidade (Great Expectations)
 ```
 
-Cada script pode ser executado como arquivo no Databricks (o `sys.path` é resolvido a partir da localização do próprio arquivo — portável entre usuários e pastas). As tabelas são gravadas no schema **`multas_analytics`** (catálogo `workspace`) — tudo centralizado em `src/common/config.py`.
+Cada script pode ser executado como arquivo no Databricks (o `sys.path` é resolvido a partir da localização do próprio arquivo — portável entre usuários e pastas). As tabelas são gravadas no schema **`multas_analytics`** (catálogo `workspace`) — **incluindo as 4 tabelas de métricas do Gold**, que antes aterrissavam em `workspace.default` por usarem nomes não qualificados (corrigido em dez/2026: os nomes agora saem qualificados de `src/common/config.py`, fonte única de verdade).
 
 >  Configuração centralizada no arquivo **`.env`** na raiz do projeto (copie de **`.env.example`**; o `.env` é ignorado pelo Git): defina `MULTAS_SRC`, `MULTAS_CATALOG` e `MULTAS_DATA_DIR` ali — ou como variáveis de ambiente — sem editar código.
 

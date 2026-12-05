@@ -34,8 +34,8 @@ TBL_SILVER_PAID = f"{CATALOG}.silver_pagas"
 TBL_SILVER_OVERDUE = f"{CATALOG}.silver_vencidas"
 TBL_GOLD_FINES = f"{CATALOG}.gold_multas"
 
-# Gold metrics — currently written unqualified (they use the session's default catalog)
-TBL_METRICS_MUNICIPALITIES = "multas_metricas_municipios"
-TBL_METRICS_VEHICLE = "multas_metricas_veiculo"
-TBL_METRICS_SEVERITY = "multas_metricas_gravidade"
-TBL_METRICS_PAID_BY_VEHICLE = "quantidade_multas_pagas_por_veiculo"
+# Gold metrics — same schema as every other table (multas_analytics)
+TBL_METRICS_MUNICIPALITIES = f"{CATALOG}.multas_metricas_municipios"
+TBL_METRICS_VEHICLE = f"{CATALOG}.multas_metricas_veiculo"
+TBL_METRICS_SEVERITY = f"{CATALOG}.multas_metricas_gravidade"
+TBL_METRICS_PAID_BY_VEHICLE = f"{CATALOG}.quantidade_multas_pagas_por_veiculo"
