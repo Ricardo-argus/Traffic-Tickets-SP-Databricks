@@ -1,0 +1,73 @@
+# Orchestration job: the full Traffic Tickets SP medallion DAG.
+#
+# All tasks run on serverless compute:
+# no cluster definitions
+
+resources:
+  jobs:
+    traffic_tickets_pipeline:
+      name: traffic-tickets-sp-medallion
+      description: >-
+        Bronze -> Silver -> Gold medallion pipeline, followed by the dbt
+        project (models + tests) via `dbt build`.
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: '6'
+        # Environment for the dbt task: needs the dbt-databricks adapter.
+        - environment_key: dbt_env
+          spec:
+            environment_version: '6'
+            dependencies:
+              - dbt-databricks>=1.0.0,<2.0.0
+        # Environment for the GX data-quality gate: needs Great Expectations 1.x.
+        - environment_key: gx_env
+          spec:
+            environment_version: '6'
+            dependencies:
+              - great-expectations>=1.0.0,<2.0.0
+
+      tasks:
+        # Bronze: CSVs (data/) -> Delta bronze tables
+        - task_key: bronze_lake
+          spark_python_task:
+            python_file: ../src/bronze_pipeline/bronze_lake.py
+          environment_key: default
+
+        # Silver: cleaning, dims, dedup, aggregation 
+        - task_key: silver_lake
+          depends_on:
+            - task_key: bronze_lake
+          spark_python_task:
+            python_file: ../src/silver_pipeline/silver_lake.py
+          environment_key: default
+
+        # Gold: gold_multas + metric tables + parquet 
+        # (parquet export is best-effort: /Workspace is read-only on
+        #  serverless job compute, the task logs a warning and continues)
+        - task_key: gold_lake
+          depends_on:
+            - task_key: silver_lake
+          spark_python_task:
+            python_file: ../src/gold_pipeline/gold_lake.py
+          environment_key: default
+
+        # GX data-quality gate: expectations over bronze/silver/gold 
+        - task_key: gx_validation
+          depends_on:
+            - task_key: gold_lake
+          spark_python_task:
+            python_file: ../src/data_quality/gx_validation.py
+          environment_key: gx_env
+
+        # dbt: models + tests over the gold/silver tables
+        - task_key: dbt_build
+          depends_on:
+            - task_key: gx_validation
+          dbt_task:
+            commands:
+              - dbt build
+            project_directory: ../dbt
+            profiles_directory: profiles_job
+          environment_key: dbt_env
