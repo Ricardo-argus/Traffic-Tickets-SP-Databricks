@@ -198,6 +198,21 @@ def _standardize_renainf(infracoes: DataFrame) -> DataFrame:
     )
 
 
+# SQL patch with the manual gravidade classification for the 170 fines codes
+CLASSIFICACAO_SQL = Path(SRC).parent / "data" / "classificacao_infracoes.sql"
+
+
+# Splits a SQL file into individual statements
+def _split_sql_statements(sql_text: str) -> list[str]:
+    return [statement.strip() for statement in sql_text.split(";") if statement.strip()]
+
+
+# Applies the manual gravidade classification patch (MERGE) to the dim.
+def apply_classificacao_infracoes(spark: SparkSession) -> None:
+    for statement in _split_sql_statements(CLASSIFICACAO_SQL.read_text(encoding="utf-8")):
+        spark.sql(statement)
+
+
 # Builds the infractions dimension: every infraction code actually applied in
 # the fines sources (paid + overdue), enriched with RENAINF detail.
 def build_infracoes_dim(paid: DataFrame, overdue: DataFrame, infracoes: DataFrame) -> DataFrame:
@@ -295,7 +310,8 @@ def main(spark: SparkSession = None) -> None:
         spark.table(TBL_BRONZE_INFRACTIONS),
     )
     write_delta_table(spark, infracoes, TBL_INFRACOES)
-    log.info("[silver] infractions dimension written to Delta Lake")
+    apply_classificacao_infracoes(spark)
+    log.info("[silver] infractions dimension written (manual gravidade patch applied)")
 
     # Add the STATUS column
     silver_paid = add_status(silver_paid, "PAGA")

@@ -1,10 +1,17 @@
 # Unit tests for the silver layer pure transformations.
 
+from collections import Counter
+import re
+
 from conftest import FINE_COLUMNS
 from decimal import Decimal
+from pyspark.sql import functions as F
+from pyspark.sql.functions import col
 from pyspark.sql.types import IntegerType, StringType, StructField, StructType
 from silver_pipeline.silver_lake import (
+    CLASSIFICACAO_SQL,
     FINE_KEY_COLUMNS,
+    _split_sql_statements,
     RENAME_MAP,
     SILVER_GRAIN,
     UNIDENTIFIED_VEHICLE,
@@ -86,9 +93,6 @@ def test_aggregate_to_grain_sums_by_name(spark):
 
 
 def test_aggregate_to_grain_accepts_expression(spark):
-    from pyspark.sql import functions as F
-    from pyspark.sql.functions import col
-
     df = make_fines(spark, [
         (1, "SAO PAULO", "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 1, 2025, 3),
         (1, "SAO PAULO", "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 1, 2025, None),  # null counts as 1 (coalesce)
@@ -193,6 +197,7 @@ def test_build_infracoes_dim_covers_fines_codes_with_renainf_detail(spark):
     assert rows["5240-1"].FATOR_MULTIPLICADOR is None and rows["5240-1"].VALOR_ESTIMADO == Decimal("88.38")
 
     # '---' -> DESCONHECIDA with NULL values but filled reference columns
+    # (fixed afterwards by the data/classificacao_infracoes.sql patch)
     assert rows["5002-0"].NATUREZA == "DESCONHECIDA"
     assert rows["5002-0"].FATOR_MULTIPLICADOR is None
     assert rows["5002-0"].VALOR_UNITARIO is None
@@ -200,6 +205,7 @@ def test_build_infracoes_dim_covers_fines_codes_with_renainf_detail(spark):
     assert rows["5002-0"].CODIGO == 5002 and rows["5002-0"].INFRATOR == "Proprietário"
 
     # code applied in the fines but absent from RENAINF -> enters with fallbacks
+    # (classified afterwards by the data/classificacao_infracoes.sql patch)
     assert rows["7633-2"].NATUREZA == "DESCONHECIDA"
     assert rows["7633-2"].FATOR_MULTIPLICADOR is None
     assert rows["7633-2"].VALOR_UNITARIO is None and rows["7633-2"].VALOR_ESTIMADO is None
@@ -213,3 +219,21 @@ def test_build_infracoes_dim_covers_fines_codes_with_renainf_detail(spark):
     # RENAINF-only code never applied in the fines -> excluded from the dim
     assert "5555-0" not in rows
     assert len(rows) == 12
+
+
+def test_classificacao_sql_patch_covers_all_170_codes():
+    assert CLASSIFICACAO_SQL.is_file()
+    statements = _split_sql_statements(CLASSIFICACAO_SQL.read_text(encoding="utf-8"))
+    assert len(statements) == 1
+    assert "MERGE INTO workspace.multas_analytics.infracoes" in statements[0]
+    codes = re.findall(r"\('(\d+-\d+)',\s*'([A-Z]+)',\s*(\d+|NULL)\)", statements[0])
+    assert len(codes) == 170
+    assert len({codigo for codigo, _, _ in codes}) == 170  # no duplicates
+    counts = Counter(natureza for _, natureza, _ in codes)
+    assert dict(counts) == {"GRAVISSIMA": 93, "GRAVE": 51, "MEDIA": 21, "LEVE": 5}
+    # fator only for gravíssima, and always greater than 1X
+    for _, natureza, fator in codes:
+        if natureza != "GRAVISSIMA":
+            assert fator == "NULL"
+        elif fator != "NULL":
+            assert int(fator) > 1
