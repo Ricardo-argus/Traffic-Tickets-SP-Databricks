@@ -1,6 +1,8 @@
 # Unit tests for the silver layer pure transformations.
 
 from conftest import FINE_COLUMNS
+from decimal import Decimal
+from pyspark.sql.types import IntegerType, StringType, StructField, StructType
 from silver_pipeline.silver_lake import (
     FINE_KEY_COLUMNS,
     RENAME_MAP,
@@ -11,7 +13,7 @@ from silver_pipeline.silver_lake import (
     add_overdue_adjusted_quantity,
     add_status,
     aggregate_to_grain,
-    build_gold_fines,
+    build_infracoes_dim,
     build_municipality_dim,
     dedupe_monthly_snapshots,
     fill_paid_quantities,
@@ -119,15 +121,56 @@ def test_add_status(spark):
     assert [r.STATUS for r in add_status(df, "PAGA").collect()] == ["PAGA"]
 
 
-def test_build_gold_fines_unions_and_fills_unidentified(spark):
-    gold_cols = (
-        "ID_MUNICIPIO INT, CODIGO_INFRACAO STRING, UF_PLACA_VEICULO STRING, "
-        "TIPO_VEICULO STRING, CATEGORIA_VEICULO STRING, QUANTIDADE INT, DATA STRING, STATUS STRING"
-    )
-    paid = spark.createDataFrame([(1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 2, "2025-12-01", "PAGA")], gold_cols)
-    overdue = spark.createDataFrame([(2, "7455-1", "SP", None, None, 3, "2026-03-01", "VENCIDA")], gold_cols)
-    rows = build_gold_fines(paid, overdue).orderBy("ID_MUNICIPIO").collect()
-    assert [(r.TIPO_VEICULO, r.CATEGORIA_VEICULO, r.STATUS) for r in rows] == [
-        ("AUTOMOVEL", "PARTICULAR", "PAGA"),
-        ("Nao Identificado", "Nao Identificado", "VENCIDA"),
-    ]
+# Bronze infractions reference: struct schema (a DDL string cannot express
+# 'Desdob.', whose trailing dot breaks the attribute-name parser).
+INFRACTIONS_SCHEMA = StructType([
+    StructField("Código_da_Infração", IntegerType(), True),
+    StructField("Desdob.", IntegerType(), True),
+    StructField("Descrição_da_Infração", StringType(), True),
+    StructField("Amparo_Legal__CTB_", StringType(), True),
+    StructField("Infrator", StringType(), True),
+    StructField("Gravidade", StringType(), True),
+    StructField("Órgão_Competente", StringType(), True),
+])
+
+
+def test_build_infracoes_dim_normalizes_natureza_and_prices(spark):
+    df = spark.createDataFrame([
+        # gravíssima variants: prefix, en-dash, no prefix, leading spaces, spaced '30 X'
+        (5010, 0, "d", "162, I", "Condutor", "7 - Gravíss 3X", "ESTADUAL"),
+        (5029, 1, "d", "162, II", "Condutor", "7 – Gravíss 5X", "ESTADUAL"),
+        (7609, 0, "d", "218", "Condutor", "Gravíss 100X", "ESTADUAL"),
+        (7617, 0, "d", "218", "Condutor", "Gravíss 30 X", "ESTADUAL"),
+        (7579, 0, "d", "218", "Condutor", "       Gravíss 10X", "ESTADUAL"),
+        (5045, 0, "d", "162, V", "Condutor", "7 - Gravíss", "ESTADUAL"),  # gravíssima, no factor
+        (5185, 1, "d", "167", "Condutor", "5 - Grave", "MUNICIPAL"),
+        (5223, 1, "d", "171", "Condutor", "4 – Média", "MUNICIPAL"),
+        (5207, 0, "d", "169", "Condutor", "3 - Leve", "MUNICIPAL"),
+        (5240, 1, "d", "173", "Condutor", "3 - Leve 50%", "MUNICIPAL"),  # percent discount: no factor
+        (5002, 0, "d", "257", "Proprietário", "---", "MUNIC"),  # unknown nature
+    ], INFRACTIONS_SCHEMA)
+    rows = {r.CODIGO_INFRACAO: r for r in build_infracoes_dim(df).collect()}
+
+    assert rows["5010-0"].NATUREZA == "GRAVISSIMA"
+    assert rows["5010-0"].FATOR_MULTIPLICADOR == 3
+    assert rows["5010-0"].VALOR_UNITARIO == Decimal("293.47")
+    assert rows["5010-0"].VALOR_ESTIMADO == Decimal("880.41")  # 293.47 * 3
+
+    assert rows["5029-1"].FATOR_MULTIPLICADOR == 5  # en-dash variant still parses
+    assert rows["7609-0"].FATOR_MULTIPLICADOR == 100
+    assert rows["7609-0"].VALOR_ESTIMADO == Decimal("29347.00")  # 293.47 * 100
+    assert rows["7617-0"].FATOR_MULTIPLICADOR == 30  # '30 X' with a space
+    assert rows["7579-0"].FATOR_MULTIPLICADOR == 10  # leading spaces trimmed
+
+    assert rows["5045-0"].FATOR_MULTIPLICADOR is None  # gravíssima without factor
+    assert rows["5045-0"].VALOR_ESTIMADO == Decimal("293.47")
+
+    assert rows["5185-1"].NATUREZA == "GRAVE" and rows["5185-1"].VALOR_ESTIMADO == Decimal("195.23")
+    assert rows["5223-1"].NATUREZA == "MEDIA" and rows["5223-1"].VALOR_ESTIMADO == Decimal("130.16")
+    assert rows["5207-0"].NATUREZA == "LEVE" and rows["5207-0"].VALOR_ESTIMADO == Decimal("88.38")
+    assert rows["5240-1"].FATOR_MULTIPLICADOR is None and rows["5240-1"].VALOR_ESTIMADO == Decimal("88.38")
+
+    assert rows["5002-0"].NATUREZA == "DESCONHECIDA"
+    assert rows["5002-0"].FATOR_MULTIPLICADOR is None
+    assert rows["5002-0"].VALOR_UNITARIO is None
+    assert rows["5002-0"].VALOR_ESTIMADO is None

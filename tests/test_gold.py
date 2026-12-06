@@ -11,6 +11,7 @@ from gold_pipeline.gold_lake import (
     SQL_METRICS_SEVERITY,
     SQL_SEVERITY_BY_MUNICIPALITY,
     SQL_METRICS_VEHICLE,
+    build_gold_fines,
     export_severity_by_municipality,
 )
 from common.config import (
@@ -102,6 +103,26 @@ def test_severity_sql_pins_business_rules():
 def test_metrics_severity_sql_pins_business_rules():
     for rule in ("'DESCONHECIDA'", "EXTRACT(MONTH", "EXTRACT(YEAR", "'VENCIDA'"):
         assert rule in SQL_METRICS_SEVERITY
+
+
+def test_build_gold_fines_unions_fills_and_swaps_surrogate_keys(spark):
+    silver_cols = (
+        "ID_MUNICIPIO INT, CODIGO_INFRACAO STRING, UF_PLACA_VEICULO STRING, "
+        "TIPO_VEICULO STRING, CATEGORIA_VEICULO STRING, QUANTIDADE INT, DATA STRING, STATUS STRING"
+    )
+    paid = spark.createDataFrame([(1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 2, "2025-12-01", "PAGA")], silver_cols)
+    overdue = spark.createDataFrame([(2, "7455-1", "SP", None, None, 3, "2026-03-01", "VENCIDA")], silver_cols)
+    types = spark.createDataFrame(
+        [("AUTOMOVEL", 1), ("Nao Identificado", 22)], "TIPO_VEICULO STRING, ID_TIPO_VEICULO INT"
+    )
+    categories = spark.createDataFrame(
+        [("PARTICULAR", 1), ("Nao Identificado", 11)], "CATEGORIA_VEICULO STRING, ID_CATEGORIA_VEICULO INT"
+    )
+    rows = build_gold_fines(paid, overdue, types, categories).orderBy("ID_MUNICIPIO").collect()
+    assert [(r.ID_TIPO_VEICULO, r.ID_CATEGORIA_VEICULO, r.STATUS) for r in rows] == [
+        (1, 1, "PAGA"),
+        (22, 11, "VENCIDA"),  # nulls filled with 'Nao Identificado' and mapped to their surrogate keys
+    ]
 
 
 def test_export_severity_by_municipality_writes_parquet(tmp_path, monkeypatch):
