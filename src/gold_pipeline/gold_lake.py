@@ -3,6 +3,8 @@
 import io
 import os
 import sys
+import pandas as pd
+from pyspark.sql import DataFrame, SparkSession
 from pathlib import Path
 try:
     SRC = str(Path(__file__).resolve().parent.parent)
@@ -16,8 +18,10 @@ except NameError:
                 os.environ.setdefault(_k.strip(), _v.strip())
     SRC = os.getenv("MULTAS_SRC", str(_repo / "src"))
 sys.path.insert(0, SRC)
-import pandas as pd
-from pyspark.sql import DataFrame, SparkSession
+
+from common.io_delta import write_delta_table, write_metric_from_sql
+from common.logging_utils import setup_logging
+from common.spark_utils import get_spark_session
 
 from common.config import (
     PARQUET_SEVERITY_MUNICIPALITIES,
@@ -31,9 +35,6 @@ from common.config import (
     TBL_VEHICLE_CATEGORIES,
     TBL_VEHICLE_TYPES,
 )
-from common.io_delta import write_delta_table, write_metric_from_sql
-from common.logging_utils import setup_logging
-from common.spark_utils import get_spark_session
 
 log = setup_logging("gold_lake")
 
