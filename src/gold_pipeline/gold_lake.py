@@ -108,15 +108,15 @@ ORDER BY total_multas DESC
 # METRICS BY SEVERITY (MONTH/YEAR)
 SQL_METRICS_SEVERITY = """
 SELECT 
-    CASE WHEN ic.gravidade IS NULL THEN 'DESCONHECIDA' ELSE ic.gravidade END AS gravidade,
+    CASE WHEN i.NATUREZA IS NULL THEN 'DESCONHECIDA' ELSE i.NATUREZA END AS gravidade,
     SUM(g.quantidade) AS total_multas,
     EXTRACT(MONTH FROM g.DATA) AS mes,
     EXTRACT(YEAR FROM g.DATA) AS ano
 FROM gold g
-LEFT JOIN multas_analytics.infracoes_codes ic 
-    ON CONCAT(CAST(ic.`Código_da_infração` AS STRING), '-', CAST(ic.`Desdob.` AS STRING)) = g.codigo_infracao
+LEFT JOIN multas_analytics.infracoes i 
+    ON i.CODIGO_INFRACAO = g.CODIGO_INFRACAO
 WHERE g.STATUS = 'VENCIDA'
-GROUP BY ic.gravidade, mes, ano
+GROUP BY gravidade, mes, ano
 ORDER BY total_multas DESC
 """
 
@@ -155,15 +155,12 @@ SELECT
     m.MUNICIPIO,
     SUM(g.quantidade) AS total_multas
 FROM multas_analytics.gold_multas g 
-LEFT JOIN multas_analytics.infracoes_codes ic 
-    ON CONCAT(CAST(ic.`Código_da_infração` AS STRING), '-', CAST(ic.`Desdob.` AS STRING)) = g.codigo_infracao
+LEFT JOIN multas_analytics.infracoes i 
+    ON i.CODIGO_INFRACAO = g.codigo_infracao
 LEFT JOIN multas_analytics.municipios m 
     ON m.ID_MUNICIPIO = g.ID_MUNICIPIO
 WHERE g.STATUS = 'VENCIDA'
-AND (
-    try_cast(regexp_extract(ic.gravidade, '^ *([0-9]+)', 1) AS INT) > 5
-    OR ic.gravidade LIKE '%Gravíss%'
-)
+AND i.NATUREZA = 'GRAVISSIMA'
 GROUP BY g.ID_MUNICIPIO, m.MUNICIPIO
 ORDER BY total_multas DESC"""
 

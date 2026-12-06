@@ -20,6 +20,7 @@ from common.config import (
     TBL_METRICS_SEVERITY,
     TBL_METRICS_VEHICLE,
 )
+import gold_pipeline.gold_lake as gl
 
 GOLD_COLUMNS = (
     "ID_MUNICIPIO INT, CODIGO_INFRACAO STRING, UF_PLACA_VEICULO STRING, "
@@ -95,13 +96,19 @@ def test_municipality_sql_pins_business_rules():
 
 
 def test_severity_sql_pins_business_rules():
-    # Severe = leading digit > 5 OR 'Gravíss' text, overdue fines only
-    for rule in ("> 5", "Gravíss", "'VENCIDA'", "try_cast"):
+    for rule in ("multas_analytics.infracoes", "'GRAVISSIMA'", "'VENCIDA'"):
         assert rule in SQL_SEVERITY_BY_MUNICIPALITY
 
 
 def test_metrics_severity_sql_pins_business_rules():
-    for rule in ("'DESCONHECIDA'", "EXTRACT(MONTH", "EXTRACT(YEAR", "'VENCIDA'"):
+    for rule in (
+        "multas_analytics.infracoes",
+        "i.CODIGO_INFRACAO = g.CODIGO_INFRACAO",
+        "'DESCONHECIDA'",
+        "EXTRACT(MONTH",
+        "EXTRACT(YEAR",
+        "'VENCIDA'",
+    ):
         assert rule in SQL_METRICS_SEVERITY
 
 
@@ -126,8 +133,6 @@ def test_build_gold_fines_unions_fills_and_swaps_surrogate_keys(spark):
 
 
 def test_export_severity_by_municipality_writes_parquet(tmp_path, monkeypatch):
-    import gold_pipeline.gold_lake as gl
-
     out = tmp_path / "severity_by_municipality.parquet"
     monkeypatch.setattr(gl, "PARQUET_SEVERITY_MUNICIPALITIES", str(out))
 
