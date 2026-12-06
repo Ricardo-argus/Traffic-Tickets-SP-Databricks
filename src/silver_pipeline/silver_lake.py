@@ -18,6 +18,9 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.functions import col, monotonically_increasing_id, row_number
 from pyspark.sql.window import Window
+from common.io_delta import write_delta_table
+from common.logging_utils import setup_logging
+from common.spark_utils import get_spark_session
 
 from common.config import (
     TBL_BRONZE_PAID,
@@ -30,9 +33,6 @@ from common.config import (
     TBL_SILVER_PAID,
     TBL_SILVER_OVERDUE,
 )
-from common.io_delta import write_delta_table
-from common.logging_utils import setup_logging
-from common.spark_utils import get_spark_session
 
 log = setup_logging("silver_lake")
 
@@ -152,9 +152,14 @@ INFRACTION_DIM_SOURCE_COLUMNS = [
 ]
 
 
-# Builds the standardized infractions dimension from the bronze reference table:
-def build_infracoes_dim(infracoes: DataFrame) -> DataFrame:
+# Fallback text for reference detail columns that a source does not fill
+NAO_INFORMADO = "Não informado"
+
+
+# Normalizes the RENAINF reference (natureza, fator e valores) — internal helper.
+def _standardize_renainf(infracoes: DataFrame) -> DataFrame:
     infracoes = infracoes.toDF(*INFRACTION_DIM_SOURCE_COLUMNS)
+
     gravidade = F.trim(col("GRAVIDADE"))
     g = F.lower(gravidade)
     natureza = (
@@ -190,6 +195,35 @@ def build_infracoes_dim(infracoes: DataFrame) -> DataFrame:
         fator.alias("FATOR_MULTIPLICADOR"),
         valor_unitario.alias("VALOR_UNITARIO"),
         valor_estimado.alias("VALOR_ESTIMADO"),
+    )
+
+
+# Builds the infractions dimension: every infraction code actually applied in
+# the fines sources (paid + overdue), enriched with RENAINF detail.
+def build_infracoes_dim(paid: DataFrame, overdue: DataFrame, infracoes: DataFrame) -> DataFrame:
+    renainf = _standardize_renainf(infracoes)
+    fines_codes = (
+        paid.select("CODIGO_INFRACAO", "DESCRICAO_INFRACAO")
+            .unionByName(overdue.select("CODIGO_INFRACAO", "DESCRICAO_INFRACAO"))
+            .groupBy("CODIGO_INFRACAO")
+            .agg(F.first("DESCRICAO_INFRACAO", ignorenulls=True).alias("DESCRICAO_MULTA"))
+    )
+    return (
+        fines_codes.join(renainf, on="CODIGO_INFRACAO", how="left")
+            .select(
+                col("CODIGO_INFRACAO"),
+                col("CODIGO"),
+                col("DESDOBRAMENTO"),
+                F.coalesce(col("DESCRICAO_INFRACAO"), col("DESCRICAO_MULTA"), F.lit(NAO_INFORMADO)).alias("DESCRICAO_INFRACAO"),
+                F.coalesce(col("AMPARO_LEGAL"), F.lit(NAO_INFORMADO)).alias("AMPARO_LEGAL"),
+                F.coalesce(col("INFRATOR"), F.lit(NAO_INFORMADO)).alias("INFRATOR"),
+                F.coalesce(col("ORGAO_COMPETENTE"), F.lit(NAO_INFORMADO)).alias("ORGAO_COMPETENTE"),
+                col("GRAVIDADE_ORIGINAL"),
+                F.coalesce(col("NATUREZA"), F.lit(NATUREZA_DESCONHECIDA)).alias("NATUREZA"),
+                col("FATOR_MULTIPLICADOR"),
+                col("VALOR_UNITARIO"),
+                col("VALOR_ESTIMADO"),
+            )
     )
 
 
@@ -254,8 +288,12 @@ def main(spark: SparkSession = None) -> None:
     write_delta_table(spark, vehicle_categories, TBL_VEHICLE_CATEGORIES)
     log.info("[silver] vehicle category dimension written to Delta Lake")
 
-    # Build the standardized infractions dimension + write to Delta Lake
-    infracoes = build_infracoes_dim(spark.table(TBL_BRONZE_INFRACTIONS))
+    # Build the infractions dimension (codes applied in the fines sources,
+    # enriched with RENAINF detail) + write to Delta Lake
+    infracoes = build_infracoes_dim(
+        spark.table(TBL_BRONZE_PAID), spark.table(TBL_BRONZE_OVERDUE),
+        spark.table(TBL_BRONZE_INFRACTIONS),
+    )
     write_delta_table(spark, infracoes, TBL_INFRACOES)
     log.info("[silver] infractions dimension written to Delta Lake")
 
