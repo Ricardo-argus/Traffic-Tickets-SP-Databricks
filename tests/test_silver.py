@@ -165,7 +165,12 @@ def test_build_infracoes_dim_covers_fines_codes_with_renainf_detail(spark):
         (5002, 0, "d", "257", "Proprietário", "---", "MUNIC"),  # unknown nature
         (5555, 0, "só na RENAINF", "999", "Condutor", "5 - Grave", "MUNICIPAL"),  # never applied in fines
     ], INFRACTIONS_SCHEMA)
-    rows = {r.CODIGO_INFRACAO: r for r in build_infracoes_dim(paid, overdue, renainf).collect()}
+    # empty stipulated snapshot: exercises the pure build (pre-patch state)
+    atualizadas = spark.createDataFrame([], (
+        "CODIGO_INFRACAO STRING, CODIGO INT, DESDOBRAMENTO INT, DESCRICAO_INFRACAO STRING, "
+        "AMPARO_LEGAL STRING, INFRATOR STRING, ORGAO_COMPETENTE STRING, GRAVIDADE_ORIGINAL STRING, "
+        "NATUREZA STRING, FATOR_MULTIPLICADOR INT, VALOR_UNITARIO DECIMAL(10,2), VALOR_ESTIMADO DECIMAL(10,2)"))
+    rows = {r.CODIGO_INFRACAO: r for r in build_infracoes_dim(paid, overdue, atualizadas, renainf).collect()}
 
     # code in both sources: full detail, RENAINF description/amparo/infrator win
     assert rows["5010-0"].NATUREZA == "GRAVISSIMA"
@@ -219,6 +224,64 @@ def test_build_infracoes_dim_covers_fines_codes_with_renainf_detail(spark):
     # RENAINF-only code never applied in the fines -> excluded from the dim
     assert "5555-0" not in rows
     assert len(rows) == 12
+
+
+def test_build_infracoes_dim_prefers_snapshot_over_renainf(spark):
+    fines_cols = "CODIGO_INFRACAO STRING, DESCRICAO_INFRACAO STRING"
+    paid = spark.createDataFrame([
+        ("7633-2", "Dirigir manuseando telefone celular"),  # stipulated in the snapshot only
+        ("5010-0", "d"),                                   # in both: snapshot wins
+    ], fines_cols)
+    overdue = spark.createDataFrame([
+        ("5185-1", None),  # RENAINF fallback path
+        ("9999-9", "Código novo sem referência"),  # in no reference at all
+    ], fines_cols)
+    atualizadas = spark.createDataFrame([
+        # stipulated: absent from RENAINF, values come from the bronze snapshot
+        ("7633-2", 7633, 2, "Dirigir manuseando telefone celular", "252", "Condutor", "ESTADUAL",
+         "7 - Gravíss 10X", "GRAVISSIMA", 10, Decimal("293.47"), Decimal("2934.70")),
+        # present in both references: snapshot value (900.00) must win over RENAINF (880.41)
+        ("5010-0", 5010, 0, "Dirigir sob influência de álcool (estipulado)", "162, I", "Condutor", "ESTADUAL",
+         "7 - Gravíss 3X", "GRAVISSIMA", 3, Decimal("293.47"), Decimal("900.00")),
+        # snapshot-only code never applied in the fines -> excluded
+        ("6666-0", 6666, 0, "só na atualizadas", "1", "Condutor", "ESTADUAL",
+         "3 - Leve", "LEVE", None, Decimal("88.38"), Decimal("88.38")),
+    ], (
+        "CODIGO_INFRACAO STRING, CODIGO INT, DESDOBRAMENTO INT, DESCRICAO_INFRACAO STRING, "
+        "AMPARO_LEGAL STRING, INFRATOR STRING, ORGAO_COMPETENTE STRING, GRAVIDADE_ORIGINAL STRING, "
+        "NATUREZA STRING, FATOR_MULTIPLICADOR INT, VALOR_UNITARIO DECIMAL(10,2), VALOR_ESTIMADO DECIMAL(10,2)"))
+    renainf = spark.createDataFrame([
+        (5010, 0, "Dirigir sob influência de álcool (RENAINF)", "162, I", "Condutor", "7 - Gravíss 3X", "ESTADUAL"),
+        (5185, 1, "Iluminação defeituosa (RENAINF)", None, "Condutor", "5 - Grave", "MUNICIPAL"),
+        (5555, 0, "só na RENAINF", "999", "Condutor", "5 - Grave", "MUNICIPAL"),  # never in fines
+    ], INFRACTIONS_SCHEMA)
+    rows = {r.CODIGO_INFRACAO: r for r in build_infracoes_dim(paid, overdue, atualizadas, renainf).collect()}
+
+    # stipulated code (absent from RENAINF): values from the bronze snapshot
+    assert rows["7633-2"].NATUREZA == "GRAVISSIMA"
+    assert rows["7633-2"].FATOR_MULTIPLICADOR == 10
+    assert rows["7633-2"].VALOR_ESTIMADO == Decimal("2934.70")
+    assert rows["7633-2"].CODIGO == 7633 and rows["7633-2"].AMPARO_LEGAL == "252"
+
+    # in both references: the snapshot wins over the RENAINF derivation
+    assert rows["5010-0"].VALOR_ESTIMADO == Decimal("900.00")
+    assert rows["5010-0"].DESCRICAO_INFRACAO == "Dirigir sob influência de álcool (estipulado)"
+
+    # RENAINF fallback: base value still applies; null RENAINF column -> 'Não informado'
+    assert rows["5185-1"].NATUREZA == "GRAVE"
+    assert rows["5185-1"].VALOR_ESTIMADO == Decimal("195.23")
+    assert rows["5185-1"].AMPARO_LEGAL == "Não informado"
+    assert rows["5185-1"].DESCRICAO_INFRACAO == "Iluminação defeituosa (RENAINF)"
+
+    # in no reference: fines description kept, text fallbacks, NULL values
+    assert rows["9999-9"].NATUREZA == "DESCONHECIDA"
+    assert rows["9999-9"].CODIGO is None and rows["9999-9"].VALOR_ESTIMADO is None
+    assert rows["9999-9"].DESCRICAO_INFRACAO == "Código novo sem referência"
+    assert rows["9999-9"].INFRATOR == "Não informado"
+
+    # reference codes never applied in the fines are excluded
+    assert "5555-0" not in rows and "6666-0" not in rows
+    assert len(rows) == 4
 
 
 def test_classificacao_sql_patch_covers_all_170_codes():

@@ -26,6 +26,7 @@ from common.config import (
     TBL_BRONZE_PAID,
     TBL_BRONZE_OVERDUE,
     TBL_BRONZE_INFRACTIONS,
+    TBL_BRONZE_INFRACTIONS_UPDATED,
     TBL_MUNICIPALITIES,
     TBL_VEHICLE_TYPES,
     TBL_VEHICLE_CATEGORIES,
@@ -213,10 +214,28 @@ def apply_classificacao_infracoes(spark: SparkSession) -> None:
         spark.sql(statement)
 
 
-# Builds the infractions dimension: every infraction code actually applied in
-# the fines sources (paid + overdue), enriched with RENAINF detail.
-def build_infracoes_dim(paid: DataFrame, overdue: DataFrame, infracoes: DataFrame) -> DataFrame:
+# Reference detail columns shared by the stipulated snapshot and the RENAINF mirror
+INFRACTION_REFERENCE_COLUMNS = [
+    "CODIGO", "DESDOBRAMENTO", "DESCRICAO_INFRACAO", "AMPARO_LEGAL",
+    "INFRATOR", "ORGAO_COMPETENTE", "GRAVIDADE_ORIGINAL", "NATUREZA",
+    "FATOR_MULTIPLICADOR", "VALOR_UNITARIO", "VALOR_ESTIMADO",
+]
+
+
+# Builds the infractions dimension: every infraction code actually applied in the fines sources (paid + overdue CSVs)
+def build_infracoes_dim(paid: DataFrame, overdue: DataFrame, infracoes_atualizadas: DataFrame, infracoes: DataFrame) -> DataFrame:
     renainf = _standardize_renainf(infracoes)
+    reference = (
+        renainf.alias("r")
+            .join(
+                infracoes_atualizadas.select("CODIGO_INFRACAO", *INFRACTION_REFERENCE_COLUMNS).alias("a"),
+                on="CODIGO_INFRACAO", how="full_outer",
+            )
+            .select(
+                col("CODIGO_INFRACAO"),
+                *[F.coalesce(col(f"a.{c}"), col(f"r.{c}")).alias(c) for c in INFRACTION_REFERENCE_COLUMNS],
+            )
+    )
     fines_codes = (
         paid.select("CODIGO_INFRACAO", "DESCRICAO_INFRACAO")
             .unionByName(overdue.select("CODIGO_INFRACAO", "DESCRICAO_INFRACAO"))
@@ -224,7 +243,7 @@ def build_infracoes_dim(paid: DataFrame, overdue: DataFrame, infracoes: DataFram
             .agg(F.first("DESCRICAO_INFRACAO", ignorenulls=True).alias("DESCRICAO_MULTA"))
     )
     return (
-        fines_codes.join(renainf, on="CODIGO_INFRACAO", how="left")
+        fines_codes.join(reference, on="CODIGO_INFRACAO", how="left")
             .select(
                 col("CODIGO_INFRACAO"),
                 col("CODIGO"),
@@ -304,10 +323,10 @@ def main(spark: SparkSession = None) -> None:
     log.info("[silver] vehicle category dimension written to Delta Lake")
 
     # Build the infractions dimension (codes applied in the fines sources,
-    # enriched with RENAINF detail) + write to Delta Lake
+    # enriched with the stipulated snapshot first, RENAINF as fallback)
     infracoes = build_infracoes_dim(
         spark.table(TBL_BRONZE_PAID), spark.table(TBL_BRONZE_OVERDUE),
-        spark.table(TBL_BRONZE_INFRACTIONS),
+        spark.table(TBL_BRONZE_INFRACTIONS_UPDATED), spark.table(TBL_BRONZE_INFRACTIONS),
     )
     write_delta_table(spark, infracoes, TBL_INFRACOES)
     apply_classificacao_infracoes(spark)
