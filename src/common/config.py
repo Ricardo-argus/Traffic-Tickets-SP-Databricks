@@ -1,9 +1,5 @@
-"""Shared constants for the pipeline: catalog, paths and table names.
+#Shared constants for the pipeline: catalog, paths and table names.
 
-Single place to change when the catalog or the data directory moves.
-Every value below can be overridden by a MULTAS_* environment variable
-(or by the repo's .env file) without editing code.
-"""
 
 import os
 from pathlib import Path
@@ -21,6 +17,8 @@ PARQUET_SEVERITY_MUNICIPALITIES = f"{DATA_DIR}/multas_gravidade_per_municipality
 TBL_BRONZE_PAID = f"{CATALOG}.multas_pagas"
 TBL_BRONZE_OVERDUE = f"{CATALOG}.multas_vencidas"
 TBL_BRONZE_INFRACTIONS = f"{CATALOG}.infracoes_codes"
+# Stipulated infractions snapshot (all fines codes with gravidade/fator/valor) —
+TBL_BRONZE_INFRACTIONS_UPDATED = f"{CATALOG}.infracoes_atualizadas"
 
 TBL_MUNICIPALITIES = f"{CATALOG}.municipios"
 TBL_VEHICLE_TYPES = f"{CATALOG}.tipos_veiculo"
