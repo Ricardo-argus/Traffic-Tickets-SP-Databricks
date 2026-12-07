@@ -1,19 +1,19 @@
 #  Multas de Trânsito do Estado de São Paulo — Pipeline Data Lakehouse 
 
-Pipeline de dados **ponta a ponta** que processa dados públicos de multas de trânsito **pagas** e **vencidas** de todos os municípios do Estado de São Paulo, seguindo a **arquitetura Medallion (Bronze → Silver → Gold)** sobre **Databricks + Delta Lake**, com transformações em **PySpark**, métricas analíticas em **SQL**, camada analítica complementar em **dbt** e qualidade de código garantida por uma suíte de **27 testes pytest**.
+Pipeline de dados **ponta a ponta** que processa dados públicos de multas de trânsito **pagas** e **vencidas** de todos os municípios do Estado de São Paulo, seguindo a **arquitetura Medallion (Bronze → Silver → Gold)** sobre **Databricks + Delta Lake**, com transformações em **PySpark**, métricas analíticas em **SQL**, camada analítica complementar em **dbt**, orquestração via **Databricks Bundle (job de 5 tasks)** e qualidade de código garantida por uma suíte de **30 testes pytest**.
 
 | | |
 | --- | --- |
 | **Volume processado** | ~2,1 milhões de registros brutos (1.350.117 multas pagas + 749.059 vencidas) |
 | **Período dos dados** | Novembro/2025 a Agosto/2026 (snapshots mensais) |
-| **Tabelas geradas** | 3 Bronze · 4 Silver · 1 Gold + 4 tabelas de métricas + 1 export parquet |
-| **Testes** | 27 testes pytest (camadas bronze, silver e gold) + testes dbt + gate de qualidade Great Expectations (9 tabelas) |
+| **Tabelas geradas** | 4 Bronze · 7 Silver · 1 Gold + 4 tabelas de métricas + 1 export parquet |
+| **Testes** | 30 testes pytest (camadas bronze, silver e gold) + testes dbt + gate de qualidade Great Expectations (9 tabelas) |
 
 ---
 
 ##  Sobre o Projeto
 
-Os dados brutos são arquivos mensais públicos, no formato CSV, contendo a quantidade de multas de trânsito por município, código de infração, UF da placa e tipo/categoria de veículo — em dois conjuntos: **multas pagas** e **multas vencidas** (não pagas). Como referência de domínio, o projeto usa a **tabela RENAINF de códigos de infração** (258 códigos), que traz a descrição e a **gravidade** de cada infração.
+Os dados brutos são arquivos mensais públicos, no formato CSV, contendo a quantidade de multas de trânsito por município, código de infração, UF da placa e tipo/categoria de veículo — em dois conjuntos: **multas pagas** e **multas vencidas** (não pagas). Como referências de domínio, o projeto usa a **tabela RENAINF de códigos de infração** (258 códigos, com descrição e gravidade) e o **snapshot bronze `infracoes_atualizadas`** (394 códigos com natureza/fator/valor estipulados) — juntos eles enriquecem a dimensão `infracoes` da Silver com a classificação completa de **todos os códigos efetivamente aplicados nas multas**.
 
 O pipeline ingere esses arquivos no Bronze, aplica as regras de negócio no Silver (limpeza, deduplicação de snapshots cumulativos, padronização, geração de chaves e datas) e constrói no Gold as tabelas analíticas e métricas prontas para consumo — incluindo um ranking de **infrações graves por município** exportado em parquet.
 
@@ -49,10 +49,10 @@ Este é um projeto de **portfólio em Data Engineering**, desenvolvido para demo
 CSVs mensais (data/)
       │
       ▼
-Bronze  — ingestão (src/bronze_pipeline)   → multas_pagas · multas_vencidas · infracoes_codes
+Bronze  — ingestão (src/bronze_pipeline)   → multas_pagas · multas_vencidas · infracoes_codes · infracoes_atualizadas
       │
       ▼
-Silver  — tratamento (src/silver_pipeline) → silver_pagas · silver_vencidas · municipios · gold_multas
+Silver  — tratamento (src/silver_pipeline) → silver_pagas · silver_vencidas · dims (municipios · tipos_veiculo · categorias_veiculo · infracoes) · gold_multas
       │
       ▼
 Gold    — métricas  (src/gold_pipeline)    → 4 tabelas de métricas + parquet de infrações graves
@@ -68,11 +68,12 @@ Análise / Dashboards / Consumo
 
 ###  Bronze — Ingestão
 
-Os três arquivos de origem são lidos e gravados como tabelas Delta com o mínimo de alteração, preservando rastreabilidade:
+Os três arquivos CSV de origem são lidos e gravados como tabelas Delta com o mínimo de alteração, preservando rastreabilidade:
 
 - **`multas_pagas`** (1.350.117 linhas) — lida com schema explícito (`SCHEMA_PAID`), garantindo tipos corretos;
 - **`multas_vencidas`** (749.059 linhas) — leitura com inferência de schema;
-- **`infracoes_codes`** (258 linhas) — tabela RENAINF de códigos de infração, com **sanitização dos nomes de colunas** (espaços, parênteses e acentos especiais → `_`) para compatibilidade com Delta.
+- **`infracoes_codes`** (258 linhas) — tabela RENAINF de códigos de infração, com **sanitização dos nomes de colunas** (espaços, parênteses e acentos especiais → `_`) para compatibilidade com Delta;
+- **`infracoes_atualizadas`** (394 linhas) — **snapshot da dimensão `infracoes` já estipulada** (natureza, fator e valor para todos os códigos aplicados nas multas), mantido **fora do caminho de escrita do pipeline**: nenhum run o apaga, e é a **referência primária** da dimensão na Silver. Novas estipulações entram por MERGE nesta tabela.
 
 ###  Silver — Tratamento e Regras de Negócio
 
@@ -84,24 +85,27 @@ O coração do pipeline. Principais transformações aplicadas:
 4. **Deduplicação de snapshots cumulativos**: as vencidas são reportadas em *todos* os meses subsequentes — o pipeline mantém apenas o primeiro registro de cada multa (dedup por chave da multa ordenada por `ANO`/`MES`);
 5. **Agregação no grain** (município, infração, UF da placa, tipo/categoria do veículo, mês, ano) somando as quantidades;
 6. **Geração de chave**: `ID_MULTA` sequencial e coluna `DATA` (`MES` + `ANO` → data `yyyy-MM`);
-7. **Dimensão `municipios`** (645 linhas): união distinta dos municípios das duas fontes;
-8. **Enriquecimento**: coluna `STATUS` (`PAGA` / `VENCIDA`) e tabela **`gold_multas`** (386.162 linhas) unificando as duas fontes, com veículos não identificados (`TIPO`/`CATEGORIA` nulos) preenchidos como `'Nao Identificado'`.
+7. **Dimensões**: `municipios` (645 linhas), `tipos_veiculo` e `categorias_veiculo` — uniões distintas das duas fontes, com chaves sequenciais geradas na Silver;
+8. **Dimensão `infracoes`** (394 códigos — **um por código efetivamente aplicado nas multas**): enriquecida primeiro pelo snapshot bronze `infracoes_atualizadas` (**referência primária**) e, como fallback, pela RENAINF `infracoes_codes` (natureza derivada da gravidade, fator multiplicador e valores: `GRAVISSIMA` × fator; base por natureza — LEVE 88,38 / MÉDIA 130,16 / GRAVE 195,23 / GRAVÍSSIMA 293,47). Códigos sem referência em nenhum dos dois entram como `DESCONHECIDA` / `'Não informado'` com valores NULL; códigos mortos da RENAINF (nunca aplicados nas multas) são excluídos. Logo após a escrita, o patch SQL **`data/classificacao_infracoes.sql`** re-aplica via MERGE a classificação manual dos **170 códigos sem correspondência na RENAINF** — de modo que as estipulações sobrevivam a qualquer run (dupla proteção: snapshot + patch);
+9. **Enriquecimento**: coluna `STATUS` (`PAGA` / `VENCIDA`) e tabela **`gold_multas`** (386.162 linhas) unificando as duas fontes, com veículos não identificados (`TIPO`/`CATEGORIA` nulos) preenchidos como `'Nao Identificado'` e **`VALOR_TOTAL` = `QUANTIDADE` × `VALOR_ESTIMADO`** via join com a dimensão `infracoes` (soma total ≈ **R$ 1,63 bilhão**).
 
-Tabelas geradas: `silver_pagas` (241.797), `silver_vencidas` (144.365), `municipios` (645) e `gold_multas` (386.162).
+Tabelas geradas: `silver_pagas` (241.797), `silver_vencidas` (144.365), `municipios` (645), `tipos_veiculo`, `categorias_veiculo`, `infracoes` (394) e `gold_multas` (386.162).
+
+> **Governança das estipulações**: gravidade/fator/valor de novos códigos devem ser estipulados no **`data/classificacao_infracoes.sql`** ou por MERGE no bronze **`infracoes_atualizadas`** — nunca diretamente na dim silver `infracoes`, que é reconstruída (e re-patcheada) a cada run.
 
 ###  Gold — Métricas e Agregações
 
-Quatro tabelas de métricas construídas em SQL sobre a `gold_multas` + um export em parquet. Todas gravadas no mesmo schema **`multas_analytics`** (catálogo `workspace`) das demais tabelas:
+Quatro tabelas de métricas construídas em SQL sobre a `gold_multas` (+ dimensão `infracoes` na métrica de gravidade) + um export em parquet. Todas gravadas no mesmo schema **`multas_analytics`** (catálogo `workspace`) das demais tabelas:
 
 | Métrica | Regra de negócio |
 | --- | --- |
 | **`multas_metricas_municipios`** | Total de vencidas por município com classificação de impacto: **ALTO** (> 250), **MEDIO** (> 100), **BAIXA**; municípios sem correspondência agrupados em `'OUTROS'` |
 | **`multas_metricas_veiculo`** | Total de vencidas por tipo de veículo |
-| **`multas_metricas_gravidade`** | Total por gravidade/mês/ano, via join com a RENAINF (`CONCAT(código, '-', desdobramento) = CODIGO_INFRACAO`); gravidade ausente → `'DESCONHECIDA'` |
+| **`multas_metricas_gravidade`** | Total por natureza/mês/ano, via join com a **dimensão `infracoes`** da Silver (`NATUREZA` estipulada — GRAVISSIMA/GRAVE/MEDIA/LEVE); sem bucket `'DESCONHECIDA'`, pois todos os 394 códigos estão classificados |
 | **`quantidade_multas_pagas_por_veiculo`** | Multas pagas por data e tipo de veículo na janela 30/10/2025 – 01/09/2026, classificadas **HIGH QUANTITY** (> 50.000), **MEDIUM QUANTITY** (> 20.000) e **LOW QUANTITY** |
 | **Parquet exportado** | Infrações **graves** por município (gravidade com dígito inicial > 5 ou contendo `Gravíss`) → `data/multas_gravidade_per_municipality.parquet` |
 
->  O join com a RENAINF exige `CONCAT(CAST(Código_da_Infração AS STRING), '-', CAST(Desdob. AS STRING))`, pois a `gold_multas` armazena o código como `5010-0` (string composta).
+>  O join das métricas de gravidade usa a dimensão `infracoes`, cuja chave `CODIGO_INFRACAO` já é a string composta (`5010-0`) usada pela `gold_multas` — não é mais necessário o `CONCAT` sobre as colunas brutas da RENAINF.
 
 ---
 
@@ -109,9 +113,10 @@ Quatro tabelas de métricas construídas em SQL sobre a `gold_multas` + um expor
 
 ```text
 Traffic-Tickets-SP-Databricks/
-├── data/                      # CSVs mensais de origem + parquet exportado
+├── data/                      # CSVs mensais de origem + parquet exportado + classificacao_infracoes.sql (patch de estipulações)
 ├── dbt/                        # projeto dbt (dbt_multas): models, macros e testes
 ├── notebook_qa/                # notebook de execução do dbt + logs
+├── resources/                  # definição do job orquestrado (traffic_tickets_pipeline.job.yml)
 ├── src/
 │   ├── common/                 # módulo compartilhado entre os pipelines
 │   │   ├── config.py           #   constantes: caminhos e nomes de tabelas (fonte única de verdade)
@@ -119,10 +124,11 @@ Traffic-Tickets-SP-Databricks/
 │   │   ├── logging_utils.py    #   logging padronizado
 │   │   └── io_delta.py         #   escrita Delta (overwrite + overwriteSchema) e métricas via SQL
 │   ├── bronze_pipeline/        # bronze_lake.py — CSV → Delta
-│   ├── silver_pipeline/        # silver_lake.py — regras de negócio e grain
+│   ├── silver_pipeline/        # silver_lake.py — regras de negócio, dimensões e grain
 │   ├── gold_pipeline/          # gold_lake.py — métricas SQL + parquet
 │   └── data_quality/          # gx_validation.py — gate de qualidade Great Expectations
-├── tests/                      # suíte pytest (27 testes) — ver tests/README.md
+├── tests/                      # suíte pytest (30 testes) — ver tests/README.md
+├── databricks.yml              # bundle (DAB): job traffic-tickets-sp-medallion (5 tasks)
 ├── .env.example                # template de configuração — copie para .env
 ├── .gitignore
 └── README.md
@@ -155,16 +161,23 @@ Os pipelines devem ser executados **na ordem** (cada camada consome a anterior):
 
 Cada script pode ser executado como arquivo no Databricks (o `sys.path` é resolvido a partir da localização do próprio arquivo — portável entre usuários e pastas). As tabelas são gravadas no schema **`multas_analytics`** (catálogo `workspace`) — **incluindo as 4 tabelas de métricas do Gold**, que antes aterrissavam em `workspace.default` por usarem nomes não qualificados (corrigido em dez/2026: os nomes agora saem qualificados de `src/common/config.py`, fonte única de verdade).
 
+**Execução orquestrada (recomendada)**: o projeto é um **Databricks Bundle** (`databricks.yml` + `resources/traffic_tickets_pipeline.job.yml`) que empacota o pipeline completo no job **`traffic-tickets-sp-medallion`** com 5 tasks encadeadas — `bronze_lake` → `silver_lake` → `gold_lake` → `gx_validation` → `dbt_build` (o dbt roda como task nativa via `dbt build`). Deploy e execução:
+
+```text
+databricks bundle deploy --target dev   # publica o job com as 5 tasks
+databricks jobs run-now <job-id>         # executa o pipeline ponta a ponta
+```
+
 >  Configuração centralizada no arquivo **`.env`** na raiz do projeto (copie de **`.env.example`**; o `.env` é ignorado pelo Git): defina `MULTAS_SRC`, `MULTAS_CATALOG` e `MULTAS_DATA_DIR` ali — ou como variáveis de ambiente — sem editar código.
 
 ---
 
 ##  Testes
 
-A suíte pytest em `tests/` cobre as três camadas — **27 testes, todos passando**:
+A suíte pytest em `tests/` cobre as três camadas — **30 testes, todos passando**:
 
 - **Bronze**: sanitização de colunas (incluindo cabeçalhos reais da RENAINF), schema estrito, leitura de CSV e registro de fontes (`SOURCES`);
-- **Silver**: todas as funções puras — renomeação, filtro de nulos, `QUANTIDADE_AJUSTADA`, dedup de snapshots (mantém o mais antigo), agregação por grain, `ID_MULTA`, datas, dimensão de municípios, construção da gold e o mapeamento de colunas (`RENAME_MAP`);
+- **Silver**: todas as funções puras — renomeação, filtro de nulos, `QUANTIDADE_AJUSTADA`, dedup de snapshots (mantém o mais antigo), agregação por grain, `ID_MULTA`, datas, dimensões (municípios, tipos, categorias), a dimensão `infracoes` (precedência do snapshot bronze sobre a RENAINF, fallbacks `'Não informado'`/`DESCONHECIDA`, exclusão de códigos mortos da RENAINF) e o mapeamento de colunas (`RENAME_MAP`) — mais um teste estrutural do patch `classificacao_infracoes.sql` (170 códigos únicos, fator só em gravíssima);
 - **Gold**: as regras de negócio do SQL **executadas de verdade** contra DataFrames toy (thresholds 50.000/20.000, janela de datas, filtro `VENCIDA`/`PAGA`), o registro de métricas (`METRICS`) e o export parquet.
 
 Os testes **nunca escrevem** nas tabelas reais: usam temp views descartáveis e o `tmp_path` do pytest. Instruções de execução (local e Databricks) em [`tests/README.md`](tests/README.md).

@@ -18,20 +18,22 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.functions import col, monotonically_increasing_id, row_number
 from pyspark.sql.window import Window
+from common.io_delta import write_delta_table
+from common.logging_utils import setup_logging
+from common.spark_utils import get_spark_session
 
 from common.config import (
     TBL_BRONZE_PAID,
     TBL_BRONZE_OVERDUE,
+    TBL_BRONZE_INFRACTIONS,
+    TBL_BRONZE_INFRACTIONS_UPDATED,
     TBL_MUNICIPALITIES,
     TBL_VEHICLE_TYPES,
     TBL_VEHICLE_CATEGORIES,
+    TBL_INFRACOES,
     TBL_SILVER_PAID,
     TBL_SILVER_OVERDUE,
-    TBL_GOLD_FINES,
 )
-from common.io_delta import write_delta_table
-from common.logging_utils import setup_logging
-from common.spark_utils import get_spark_session
 
 log = setup_logging("silver_lake")
 
@@ -50,6 +52,17 @@ RENAME_MAP = {
 
 # Value used to fill vehicle columns that were not reported
 UNIDENTIFIED_VEHICLE = "Nao Identificado"
+
+# Base fine value (R$) per standardized infraction nature
+VALOR_BASE_POR_NATUREZA = {
+    "LEVE": 88.38,
+    "MEDIA": 130.16,
+    "GRAVE": 195.23,
+    "GRAVISSIMA": 293.47,
+}
+
+# Infraction natures that do not map to a base value
+NATUREZA_DESCONHECIDA = "DESCONHECIDA"
 
 def rename_overdue_columns(df: DataFrame) -> DataFrame:
     for old_name, new_name in RENAME_MAP.items():
@@ -133,34 +146,123 @@ def build_vehicle_category_dim(paid: DataFrame, overdue: DataFrame) -> DataFrame
     return categories.withColumn("ID_CATEGORIA_VEICULO", row_number().over(id_window))
 
 
+# Clean positional names for the bronze infractions reference
+INFRACTION_DIM_SOURCE_COLUMNS = [
+    "CODIGO", "DESDOBRAMENTO", "DESCRICAO", "AMPARO_LEGAL",
+    "INFRATOR", "GRAVIDADE", "ORGAO_COMPETENTE",
+]
+
+
+# Fallback text for reference detail columns that a source does not fill
+NAO_INFORMADO = "Não informado"
+
+
+# Normalizes the RENAINF reference (natureza, fator e valores) — internal helper.
+def _standardize_renainf(infracoes: DataFrame) -> DataFrame:
+    infracoes = infracoes.toDF(*INFRACTION_DIM_SOURCE_COLUMNS)
+
+    gravidade = F.trim(col("GRAVIDADE"))
+    g = F.lower(gravidade)
+    natureza = (
+        F.when(g.contains("gravíss") | g.contains("graviss"), F.lit("GRAVISSIMA"))
+         .when(g.contains("grave"), F.lit("GRAVE"))
+         .when(g.contains("média") | g.contains("media"), F.lit("MEDIA"))
+         .when(g.contains("leve"), F.lit("LEVE"))
+         .otherwise(F.lit(NATUREZA_DESCONHECIDA))
+    )
+    # nullif before the cast: under ANSI mode, casting the empty no-match string
+    fator_texto = F.nullif(F.regexp_extract(gravidade, r"(\d+)\s*X", 1), F.lit(""))
+    fator = (
+        F.when(natureza == "GRAVISSIMA", fator_texto.cast("INT"))
+         .otherwise(F.lit(None).cast("INT"))
+    )
+    valor_unitario = F.coalesce(*[
+        F.when(natureza == nat, F.lit(valor)) for nat, valor in VALOR_BASE_POR_NATUREZA.items()
+    ]).cast("DECIMAL(10,2)")
+    valor_estimado = (
+        F.when(fator.isNotNull(), (valor_unitario * fator))
+         .otherwise(valor_unitario)
+    ).cast("DECIMAL(10,2)")
+    return infracoes.select(
+        F.concat_ws("-", col("CODIGO"), col("DESDOBRAMENTO")).alias("CODIGO_INFRACAO"),
+        col("CODIGO"),
+        col("DESDOBRAMENTO"),
+        col("DESCRICAO").alias("DESCRICAO_INFRACAO"),
+        col("AMPARO_LEGAL"),
+        col("INFRATOR"),
+        col("ORGAO_COMPETENTE"),
+        gravidade.alias("GRAVIDADE_ORIGINAL"),
+        natureza.alias("NATUREZA"),
+        fator.alias("FATOR_MULTIPLICADOR"),
+        valor_unitario.alias("VALOR_UNITARIO"),
+        valor_estimado.alias("VALOR_ESTIMADO"),
+    )
+
+
+# SQL patch with the manual gravidade classification for the 170 fines codes
+CLASSIFICACAO_SQL = Path(SRC).parent / "data" / "classificacao_infracoes.sql"
+
+
+# Splits a SQL file into individual statements
+def _split_sql_statements(sql_text: str) -> list[str]:
+    return [statement.strip() for statement in sql_text.split(";") if statement.strip()]
+
+
+# Applies the manual gravidade classification patch (MERGE) to the dim.
+def apply_classificacao_infracoes(spark: SparkSession) -> None:
+    for statement in _split_sql_statements(CLASSIFICACAO_SQL.read_text(encoding="utf-8")):
+        spark.sql(statement)
+
+
+# Reference detail columns shared by the stipulated snapshot and the RENAINF mirror
+INFRACTION_REFERENCE_COLUMNS = [
+    "CODIGO", "DESDOBRAMENTO", "DESCRICAO_INFRACAO", "AMPARO_LEGAL",
+    "INFRATOR", "ORGAO_COMPETENTE", "GRAVIDADE_ORIGINAL", "NATUREZA",
+    "FATOR_MULTIPLICADOR", "VALOR_UNITARIO", "VALOR_ESTIMADO",
+]
+
+
+# Builds the infractions dimension: every infraction code actually applied in the fines sources (paid + overdue CSVs)
+def build_infracoes_dim(paid: DataFrame, overdue: DataFrame, infracoes_atualizadas: DataFrame, infracoes: DataFrame) -> DataFrame:
+    renainf = _standardize_renainf(infracoes)
+    reference = (
+        renainf.alias("r")
+            .join(
+                infracoes_atualizadas.select("CODIGO_INFRACAO", *INFRACTION_REFERENCE_COLUMNS).alias("a"),
+                on="CODIGO_INFRACAO", how="full_outer",
+            )
+            .select(
+                col("CODIGO_INFRACAO"),
+                *[F.coalesce(col(f"a.{c}"), col(f"r.{c}")).alias(c) for c in INFRACTION_REFERENCE_COLUMNS],
+            )
+    )
+    fines_codes = (
+        paid.select("CODIGO_INFRACAO", "DESCRICAO_INFRACAO")
+            .unionByName(overdue.select("CODIGO_INFRACAO", "DESCRICAO_INFRACAO"))
+            .groupBy("CODIGO_INFRACAO")
+            .agg(F.first("DESCRICAO_INFRACAO", ignorenulls=True).alias("DESCRICAO_MULTA"))
+    )
+    return (
+        fines_codes.join(reference, on="CODIGO_INFRACAO", how="left")
+            .select(
+                col("CODIGO_INFRACAO"),
+                col("CODIGO"),
+                col("DESDOBRAMENTO"),
+                F.coalesce(col("DESCRICAO_INFRACAO"), col("DESCRICAO_MULTA"), F.lit(NAO_INFORMADO)).alias("DESCRICAO_INFRACAO"),
+                F.coalesce(col("AMPARO_LEGAL"), F.lit(NAO_INFORMADO)).alias("AMPARO_LEGAL"),
+                F.coalesce(col("INFRATOR"), F.lit(NAO_INFORMADO)).alias("INFRATOR"),
+                F.coalesce(col("ORGAO_COMPETENTE"), F.lit(NAO_INFORMADO)).alias("ORGAO_COMPETENTE"),
+                col("GRAVIDADE_ORIGINAL"),
+                F.coalesce(col("NATUREZA"), F.lit(NATUREZA_DESCONHECIDA)).alias("NATUREZA"),
+                col("FATOR_MULTIPLICADOR"),
+                col("VALOR_UNITARIO"),
+                col("VALOR_ESTIMADO"),
+            )
+    )
+
+
 def add_status(df: DataFrame, status: str) -> DataFrame:
     return df.withColumn("STATUS", F.lit(status))
-
-#Build the gold table by unioning the two fine sources, swapping the vehicle
-def build_gold_fines(paid: DataFrame, overdue: DataFrame, vehicle_types: DataFrame, vehicle_categories: DataFrame) -> DataFrame:
-    gold_columns = [
-        "ID_MUNICIPIO", "CODIGO_INFRACAO", "UF_PLACA_VEICULO",
-        "TIPO_VEICULO", "CATEGORIA_VEICULO", "QUANTIDADE", "DATA", "STATUS",
-    ]
-    fines = (
-        paid.select(*gold_columns)
-            .union(overdue.select(*gold_columns))
-            .fillna({
-                "TIPO_VEICULO": UNIDENTIFIED_VEHICLE,
-                "CATEGORIA_VEICULO": UNIDENTIFIED_VEHICLE,
-            })
-    )
-    # Column order: each surrogate key sits exactly where the description used to be.
-    gold_order = [
-        "ID_MUNICIPIO", "CODIGO_INFRACAO", "UF_PLACA_VEICULO",
-        "ID_TIPO_VEICULO", "ID_CATEGORIA_VEICULO", "QUANTIDADE", "DATA", "STATUS",
-    ]
-    return (
-        fines.join(vehicle_types, on="TIPO_VEICULO", how="left")
-            .join(vehicle_categories, on="CATEGORIA_VEICULO", how="left")
-            .select(*gold_order)
-    )
-
 
 def main(spark: SparkSession = None) -> None:
     spark = spark or get_spark_session()
@@ -220,6 +322,16 @@ def main(spark: SparkSession = None) -> None:
     write_delta_table(spark, vehicle_categories, TBL_VEHICLE_CATEGORIES)
     log.info("[silver] vehicle category dimension written to Delta Lake")
 
+    # Build the infractions dimension (codes applied in the fines sources,
+    # enriched with the stipulated snapshot first, RENAINF as fallback)
+    infracoes = build_infracoes_dim(
+        spark.table(TBL_BRONZE_PAID), spark.table(TBL_BRONZE_OVERDUE),
+        spark.table(TBL_BRONZE_INFRACTIONS_UPDATED), spark.table(TBL_BRONZE_INFRACTIONS),
+    )
+    write_delta_table(spark, infracoes, TBL_INFRACOES)
+    apply_classificacao_infracoes(spark)
+    log.info("[silver] infractions dimension written (manual gravidade patch applied)")
+
     # Add the STATUS column
     silver_paid = add_status(silver_paid, "PAGA")
     silver_overdue = add_status(silver_overdue, "VENCIDA")
@@ -229,11 +341,6 @@ def main(spark: SparkSession = None) -> None:
     write_delta_table(spark, silver_paid, TBL_SILVER_PAID)
     write_delta_table(spark, silver_overdue, TBL_SILVER_OVERDUE)
     log.info("[silver] SILVER PIPELINE FINISHED")
-
-    # Build the gold table by unioning the two fine sources
-    gold_fines = build_gold_fines(silver_paid, silver_overdue, vehicle_types, vehicle_categories)
-    write_delta_table(spark, gold_fines, TBL_GOLD_FINES)
-    log.info("[silver] SILVER+GOLD PIPELINE FINISHED")
 
 
 if __name__ == "__main__":

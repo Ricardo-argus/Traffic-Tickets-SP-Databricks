@@ -11,6 +11,12 @@ resources:
         Bronze -> Silver -> Gold medallion pipeline, followed by the dbt
         project (models + tests) via `dbt build`.
 
+      # Monthly schedule: source CSVs are monthly snapshots.
+      schedule:
+        quartz_cron_expression: "0 0 6 1 * ?"
+        timezone_id: America/Sao_Paulo
+        pause_status: PAUSED
+
       environments:
         - environment_key: default
           spec:
