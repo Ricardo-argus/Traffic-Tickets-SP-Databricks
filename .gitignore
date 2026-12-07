@@ -1,9 +1,11 @@
-# Ignorar arquivo de configuração sensível do dbt
-Traffic-Tickets-SP-Databricks/dbt/profiles.yml
-Traffic-Tickets-SP-Databricks/notebook_qa/access_dbt_notes.py
+# Ignorar arquivos de configuração sensível do dbt
+# (padrões relativos à raiz do repo — prefixos com o nome da pasta
+#  nunca casariam num .gitignore dentro do próprio repositório)
+dbt/profiles.yml
+notebook_qa/access_dbt_notes.py
 
 # Ignorar variáveis de ambiente
-Traffic-Tickets-SP-Databricks/.env
+.env
 *.env*
 
 # ... mas manter o template versionado
