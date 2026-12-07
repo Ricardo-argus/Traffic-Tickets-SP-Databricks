@@ -5,6 +5,7 @@ import os
 import sys
 import pandas as pd
 from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql.functions import col
 from pathlib import Path
 try:
     SRC = str(Path(__file__).resolve().parent.parent)
@@ -26,6 +27,7 @@ from common.spark_utils import get_spark_session
 from common.config import (
     PARQUET_SEVERITY_MUNICIPALITIES,
     TBL_GOLD_FINES,
+    TBL_INFRACOES,
     TBL_METRICS_SEVERITY,
     TBL_METRICS_MUNICIPALITIES,
     TBL_METRICS_PAID_BY_VEHICLE,
@@ -47,15 +49,14 @@ GOLD_COLUMNS = [
     "TIPO_VEICULO", "CATEGORIA_VEICULO", "QUANTIDADE", "DATA", "STATUS",
 ]
 
-# Final column order: each surrogate key sits exactly where the description used to be.
+# Final column order: each surrogate key sits exactly where the description used to be
 GOLD_ORDER = [
     "ID_MUNICIPIO", "CODIGO_INFRACAO", "UF_PLACA_VEICULO",
-    "ID_TIPO_VEICULO", "ID_CATEGORIA_VEICULO", "QUANTIDADE", "DATA", "STATUS",
+    "ID_TIPO_VEICULO", "ID_CATEGORIA_VEICULO", "QUANTIDADE", "VALOR_TOTAL", "DATA", "STATUS",
 ]
 
-#Build the gold table by unioning the two silver fine sources and swapping the
-#vehicle description columns for their surrogate keys.
-def build_gold_fines(paid: DataFrame, overdue: DataFrame, vehicle_types: DataFrame, vehicle_categories: DataFrame) -> DataFrame:
+#Build the gold table by unioning the two silver fine sources, swapping the vehicle description columns for their surrogate keys and pricing each row
+def build_gold_fines(paid: DataFrame, overdue: DataFrame, vehicle_types: DataFrame, vehicle_categories: DataFrame, infracoes: DataFrame) -> DataFrame:
     fines = (
         paid.select(*GOLD_COLUMNS)
             .unionByName(overdue.select(*GOLD_COLUMNS))
@@ -67,6 +68,8 @@ def build_gold_fines(paid: DataFrame, overdue: DataFrame, vehicle_types: DataFra
     return (
         fines.join(vehicle_types, on="TIPO_VEICULO", how="left")
             .join(vehicle_categories, on="CATEGORIA_VEICULO", how="left")
+            .join(infracoes.select("CODIGO_INFRACAO", "VALOR_ESTIMADO"), on="CODIGO_INFRACAO", how="left")
+            .withColumn("VALOR_TOTAL", (col("QUANTIDADE") * col("VALOR_ESTIMADO")).cast("DECIMAL(18,2)"))
             .select(*GOLD_ORDER)
     )
 
@@ -193,6 +196,7 @@ def main(spark: SparkSession = None) -> None:
     gold_fines = build_gold_fines(
         silver_paid, silver_overdue,
         spark.table(TBL_VEHICLE_TYPES), spark.table(TBL_VEHICLE_CATEGORIES),
+        spark.table(TBL_INFRACOES),
     )
     write_delta_table(spark, gold_fines, TBL_GOLD_FINES)
     log.info("[gold] gold_multas built from silver and written")
