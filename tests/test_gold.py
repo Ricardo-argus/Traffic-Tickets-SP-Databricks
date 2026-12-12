@@ -48,49 +48,67 @@ def test_metrics_registry_covers_all_metric_tables():
     assert all(metric["description"] for metric in METRICS.values())
 
 
+# Execute the join against a local dimension fixture rather than Unity Catalog.
 def test_metrics_vehicle_sql_counts_only_overdue(spark):
-    _gold_view(spark, [
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 10, "2025-11-01", "VENCIDA"),
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 5, "2025-12-01", "VENCIDA"),
-        (1, "5010-0", "SP", "MOTOCICLETO", "PARTICULAR", 3, "2025-11-01", "VENCIDA"),
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 100, "2025-11-01", "PAGA"),  # ignored: paid
-    ])
-    rows = spark.sql(SQL_METRICS_VEHICLE).collect()
-    assert sorted((r.tipo_veiculo, r.total_multas) for r in rows) == [
-        ("AUTOMOVEL", 15),
-        ("MOTOCICLETO", 3),
-    ]
-    spark.catalog.dropTempView("gold")
+    spark.createDataFrame([
+        (1, 10, "VENCIDA"),
+        (1, 5, "VENCIDA"),
+        (2, 3, "VENCIDA"),
+        (1, 100, "PAGA"),
+    ], "ID_TIPO_VEICULO INT, QUANTIDADE INT, STATUS STRING").createOrReplaceTempView("gold")
+    spark.createDataFrame([
+        (1, "AUTOMOVEL"), (2, "MOTOCICLO"),
+    ], "ID_TIPO_VEICULO INT, TIPO_VEICULO STRING").createOrReplaceTempView("test_tipos_veiculo")
+    try:
+        sql = SQL_METRICS_VEHICLE.replace("multas_analytics.tipos_veiculo", "test_tipos_veiculo")
+        rows = spark.sql(sql).collect()
+        assert sorted((r.tipo_veiculo, r.total_multas) for r in rows) == [
+            ("AUTOMOVEL", 15), ("MOTOCICLO", 3),
+        ]
+    finally:
+        spark.catalog.dropTempView("gold")
+        spark.catalog.dropTempView("test_tipos_veiculo")
 
 
+# Run against local temp views so CI does not need Unity Catalog.
 def test_metrics_paid_by_vehicle_thresholds_and_window(spark):
-    _gold_view(spark, [
-        # 60.000 on the same date/type -> HIGH QUANTITY (> 50.000)
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 30000, "2025-11-05", "PAGA"),
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 30000, "2025-11-05", "PAGA"),
-        # 20.001 -> MEDIUM QUANTITY
-        (1, "7455-1", "SP", "MOTOCICLETO", "PARTICULAR", 20001, "2025-12-10", "PAGA"),
-        # exactly 50.000 -> MEDIUM (threshold is strictly > 50.000)
-        (1, "7455-1", "SP", "CAMINHAO", "PARTICULAR", 50000, "2026-01-15", "PAGA"),
-        # 19.999 and exactly 20.000 -> LOW QUANTITY
-        (1, "7455-1", "SP", "ONIBUS", "PARTICULAR", 19999, "2026-02-20", "PAGA"),
-        (1, "7455-1", "SP", "BARCA", "PARTICULAR", 20000, "2026-03-15", "PAGA"),
-        # outside the date window -> excluded
-        (1, "7455-1", "SP", "AUTOMOVEL", "PARTICULAR", 99999, "2025-10-29", "PAGA"),
-        (1, "7455-1", "SP", "AUTOMOVEL", "PARTICULAR", 99999, "2026-09-02", "PAGA"),
-        # overdue -> excluded
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 99999, "2025-11-05", "VENCIDA"),
-    ])
-    rows = spark.sql(SQL_METRICS_PAID_BY_VEHICLE).collect()
-    status = {(str(r.DATA), r.TIPO_VEICULO): r.Status_quantidade for r in rows}
-    assert status == {
-        ("2025-11-05", "AUTOMOVEL"): "HIGH QUANTITY",
-        ("2025-12-10", "MOTOCICLETO"): "MEDIUM QUANTITY",
-        ("2026-01-15", "CAMINHAO"): "MEDIUM QUANTITY",
-        ("2026-02-20", "ONIBUS"): "LOW QUANTITY",
-        ("2026-03-15", "BARCA"): "LOW QUANTITY",
-    }
-    spark.catalog.dropTempView("gold")
+    spark.createDataFrame(
+        [
+            (1, 30000, "2025-11-05", "PAGA"),
+            (1, 30000, "2025-11-05", "PAGA"),
+            (2, 20001, "2025-12-10", "PAGA"),
+            (3, 50000, "2026-01-15", "PAGA"),
+            (4, 19999, "2026-02-20", "PAGA"),
+            (5, 20000, "2026-03-15", "PAGA"),
+            (1, 99999, "2025-10-29", "PAGA"),
+            (1, 99999, "2026-09-02", "PAGA"),
+            (1, 99999, "2025-11-05", "VENCIDA"),
+        ],
+        "ID_TIPO_VEICULO INT, QUANTIDADE INT, DATA STRING, STATUS STRING",
+    ).createOrReplaceTempView("gold")
+    spark.createDataFrame(
+        [(1, "AUTOMOVEL"), (2, "MOTOCICLO"), (3, "CAMINHAO"), (4, "ONIBUS"), (5, "BARCA")],
+        "ID_TIPO_VEICULO INT, TIPO_VEICULO STRING",
+    ).createOrReplaceTempView("test_tipos_veiculo")
+    try:
+        query = SQL_METRICS_PAID_BY_VEHICLE.replace(
+            "multas_analytics.tipos_veiculo", "test_tipos_veiculo"
+        )
+        rows = spark.sql(query).collect()
+        status = {
+            (str(r.DATA), r.TIPO_VEICULO): (r.quantidade_multas_pagas, r.Status_quantidade)
+            for r in rows
+        }
+        assert status == {
+            ("2025-11-05", "AUTOMOVEL"): (60000, "HIGH QUANTITY"),
+            ("2025-12-10", "MOTOCICLO"): (20001, "MEDIUM QUANTITY"),
+            ("2026-01-15", "CAMINHAO"): (50000, "MEDIUM QUANTITY"),
+            ("2026-02-20", "ONIBUS"): (19999, "LOW QUANTITY"),
+            ("2026-03-15", "BARCA"): (20000, "LOW QUANTITY"),
+        }
+    finally:
+        spark.catalog.dropTempView("gold")
+        spark.catalog.dropTempView("test_tipos_veiculo")
 
 
 def test_municipality_sql_pins_business_rules():
