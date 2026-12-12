@@ -48,18 +48,26 @@ def test_metrics_registry_covers_all_metric_tables():
     assert all(metric["description"] for metric in METRICS.values())
 
 
-# This metric joins the real tipos_veiculo Delta table, so CI pins the SQL rules
-# instead of executing the query against Unity Catalog.
-def test_metrics_vehicle_sql_counts_only_overdue():
-    for rule in (
-        "FROM gold g",
-        "LEFT JOIN multas_analytics.tipos_veiculo t",
-        "ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO",
-        "WHERE g.STATUS = 'VENCIDA'",
-        "SUM(g.quantidade) AS total_multas",
-        "GROUP BY t.TIPO_VEICULO",
-    ):
-        assert rule in SQL_METRICS_VEHICLE
+# Execute the join against a local dimension fixture rather than Unity Catalog.
+def test_metrics_vehicle_sql_counts_only_overdue(spark):
+    spark.createDataFrame([
+        (1, 10, "VENCIDA"),
+        (1, 5, "VENCIDA"),
+        (2, 3, "VENCIDA"),
+        (1, 100, "PAGA"),
+    ], "ID_TIPO_VEICULO INT, QUANTIDADE INT, STATUS STRING").createOrReplaceTempView("gold")
+    spark.createDataFrame([
+        (1, "AUTOMOVEL"), (2, "MOTOCICLO"),
+    ], "ID_TIPO_VEICULO INT, TIPO_VEICULO STRING").createOrReplaceTempView("test_tipos_veiculo")
+    try:
+        sql = SQL_METRICS_VEHICLE.replace("multas_analytics.tipos_veiculo", "test_tipos_veiculo")
+        rows = spark.sql(sql).collect()
+        assert sorted((r.tipo_veiculo, r.total_multas) for r in rows) == [
+            ("AUTOMOVEL", 15), ("MOTOCICLO", 3),
+        ]
+    finally:
+        spark.catalog.dropTempView("gold")
+        spark.catalog.dropTempView("test_tipos_veiculo")
 
 
 # This metric joins the real tipos_veiculo Delta table, so CI pins the SQL rules
