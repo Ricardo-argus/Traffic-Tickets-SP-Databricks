@@ -6,7 +6,7 @@ Pipeline de dados **ponta a ponta** que processa dados públicos de multas de tr
 | --- | --- |
 | **Volume processado** | ~2,1 milhões de registros brutos (1.350.117 multas pagas + 749.059 vencidas) |
 | **Período dos dados** | Novembro/2025 a Agosto/2026 (snapshots mensais) |
-| **Tabelas geradas** | 4 Bronze · 7 Silver · 1 Gold + 4 tabelas de métricas + 1 export parquet |
+| **Tabelas geradas** | 4 Bronze · 6 Silver · 1 Gold + 4 tabelas de métricas + 1 export parquet |
 | **Testes** | 30 testes pytest (camadas bronze, silver e gold) + testes dbt + gate de qualidade Great Expectations (9 tabelas) |
 
 ---
@@ -52,10 +52,10 @@ CSVs mensais (data/)
 Bronze  — ingestão (src/bronze_pipeline)   → multas_pagas · multas_vencidas · infracoes_codes · infracoes_atualizadas
       │
       ▼
-Silver  — tratamento (src/silver_pipeline) → silver_pagas · silver_vencidas · dims (municipios · tipos_veiculo · categorias_veiculo · infracoes) · gold_multas
+Silver  — tratamento (src/silver_pipeline) → silver_pagas · silver_vencidas · dims (municipios · tipos_veiculo · categorias_veiculo · infracoes)
       │
       ▼
-Gold    — métricas  (src/gold_pipeline)    → 4 tabelas de métricas + parquet de infrações graves
+Gold    — métricas  (src/gold_pipeline)    → gold_multas · 4 tabelas de métricas + parquet de infrações graves
       │
       ▼
 Qualid. — validação (src/data_quality)  → gate Great Expectations (9 tabelas)
@@ -87,15 +87,17 @@ O coração do pipeline. Principais transformações aplicadas:
 6. **Geração de chave**: `ID_MULTA` sequencial e coluna `DATA` (`MES` + `ANO` → data `yyyy-MM`);
 7. **Dimensões**: `municipios` (645 linhas), `tipos_veiculo` e `categorias_veiculo` — uniões distintas das duas fontes, com chaves sequenciais geradas na Silver;
 8. **Dimensão `infracoes`** (394 códigos — **um por código efetivamente aplicado nas multas**): enriquecida primeiro pelo snapshot bronze `infracoes_atualizadas` (**referência primária**) e, como fallback, pela RENAINF `infracoes_codes` (natureza derivada da gravidade, fator multiplicador e valores: `GRAVISSIMA` × fator; base por natureza — LEVE 88,38 / MÉDIA 130,16 / GRAVE 195,23 / GRAVÍSSIMA 293,47). Códigos sem referência em nenhum dos dois entram como `DESCONHECIDA` / `'Não informado'` com valores NULL; códigos mortos da RENAINF (nunca aplicados nas multas) são excluídos. Logo após a escrita, o patch SQL **`data/classificacao_infracoes.sql`** re-aplica via MERGE a classificação manual dos **170 códigos sem correspondência na RENAINF** — de modo que as estipulações sobrevivam a qualquer run (dupla proteção: snapshot + patch);
-9. **Enriquecimento**: coluna `STATUS` (`PAGA` / `VENCIDA`) e tabela **`gold_multas`** (386.162 linhas) unificando as duas fontes, com veículos não identificados (`TIPO`/`CATEGORIA` nulos) preenchidos como `'Nao Identificado'` e **`VALOR_TOTAL` = `QUANTIDADE` × `VALOR_ESTIMADO`** via join com a dimensão `infracoes` (soma total ≈ **R$ 1,63 bilhão**).
+9. **Enriquecimento**: coluna `STATUS` (`PAGA` / `VENCIDA`) marcando a origem de cada registro para a consolidação no Gold.
 
-Tabelas geradas: `silver_pagas` (241.797), `silver_vencidas` (144.365), `municipios` (645), `tipos_veiculo`, `categorias_veiculo`, `infracoes` (394) e `gold_multas` (386.162).
+Tabelas geradas: `silver_pagas` (241.797), `silver_vencidas` (144.365), `municipios` (645), `tipos_veiculo`, `categorias_veiculo` e `infracoes` (394).
 
 > **Governança das estipulações**: gravidade/fator/valor de novos códigos devem ser estipulados no **`data/classificacao_infracoes.sql`** ou por MERGE no bronze **`infracoes_atualizadas`** — nunca diretamente na dim silver `infracoes`, que é reconstruída (e re-patcheada) a cada run.
 
-###  Gold — Métricas e Agregações
+###  Gold — Consolidação e Métricas
 
-Quatro tabelas de métricas construídas em SQL sobre a `gold_multas` (+ dimensão `infracoes` na métrica de gravidade) + um export em parquet. Todas gravadas no mesmo schema **`multas_analytics`** (catálogo `workspace`) das demais tabelas:
+A tabela **`gold_multas`** (386.162 linhas · 3.028.630 multas) é construída nesta camada pelo `gold_lake.py`: união das duas silver (`unionByName`), preenchimento de veículos não identificados (`TIPO`/`CATEGORIA` nulos) como `'Nao Identificado'`, troca das descrições de veículo pelas **chaves surrogate** (`ID_TIPO_VEICULO` / `ID_CATEGORIA_VEICULO`) e **`VALOR_TOTAL` = `QUANTIDADE` × `VALOR_ESTIMADO`** via join com a dimensão `infracoes` (soma total ≈ **R$ 1,63 bilhão**).
+
+Sobre a `gold_multas` são construídas quatro tabelas de métricas em SQL (+ dimensão `infracoes` na métrica de gravidade) e um export em parquet. Todas gravadas no mesmo schema **`multas_analytics`** (catálogo `workspace`) das demais tabelas:
 
 | Métrica | Regra de negócio |
 | --- | --- |
@@ -103,9 +105,25 @@ Quatro tabelas de métricas construídas em SQL sobre a `gold_multas` (+ dimens�
 | **`multas_metricas_veiculo`** | Total de vencidas por tipo de veículo |
 | **`multas_metricas_gravidade`** | Total por natureza/mês/ano, via join com a **dimensão `infracoes`** da Silver (`NATUREZA` estipulada — GRAVISSIMA/GRAVE/MEDIA/LEVE); sem bucket `'DESCONHECIDA'`, pois todos os 394 códigos estão classificados |
 | **`quantidade_multas_pagas_por_veiculo`** | Multas pagas por data e tipo de veículo na janela 30/10/2025 – 01/09/2026, classificadas **HIGH QUANTITY** (> 50.000), **MEDIUM QUANTITY** (> 20.000) e **LOW QUANTITY** |
-| **Parquet exportado** | Infrações **graves** por município (gravidade com dígito inicial > 5 ou contendo `Gravíss`) → `data/multas_gravidade_per_municipality.parquet` |
+| **Parquet exportado** | Infrações **gravíssimas** por município (`NATUREZA = 'GRAVISSIMA'` na dimensão `infracoes`, somente vencidas) → `data/multas_gravidade_per_municipality.parquet`. Em job compute serverless o export é *best-effort* (o task registra um aviso e segue se o filesystem for somente leitura) |
 
 >  O join das métricas de gravidade usa a dimensão `infracoes`, cuja chave `CODIGO_INFRACAO` já é a string composta (`5010-0`) usada pela `gold_multas` — não é mais necessário o `CONCAT` sobre as colunas brutas da RENAINF.
+
+###  Premissas de Valores (`VALOR_TOTAL`)
+
+O `VALOR_TOTAL` é uma **estimativa para fins analíticos** — não o valor oficial arrecadado, pois os CSVs da SEFAZ/DETRAN não trazem o valor por multa. Premissas adotadas:
+
+| Natureza | Valor base (R$) |
+| --- | --- |
+| LEVE | 88,38 |
+| MÉDIA | 130,16 |
+| GRAVE | 195,23 |
+| GRAVÍSSIMA | 293,47 (× fator multiplicador em caso de agravante: 2× a 100×) |
+
+- **`VALOR_ESTIMADO`** = valor base × fator (quando a gravíssima tem agravante) e **`VALOR_TOTAL`** = `QUANTIDADE` × `VALOR_ESTIMADO`;
+- **170 códigos** sem correspondência na RENAINF foram classificados **manualmente** (herança do código-base + análise da descrição conforme CTB / Lei 14.071/2021) — registro completo em `data/classificacao_infracoes.sql` (patch MERGE) e `data/codigos_sem_gravidade.csv`;
+- **Pendentes de confirmação junto ao CONTRAN**: `5002-0` (estipulado GRAVÍSSIMA 3×) e `7757-1` (estipulado MÉDIA);
+- Os valores base seguem a tabela de multas vigente na data da análise e não refletem reajustes posteriores.
 
 ---
 
