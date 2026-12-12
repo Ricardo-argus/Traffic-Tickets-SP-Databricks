@@ -7,6 +7,7 @@ sources:
     tables:
       - name: gold_multas
       - name: tipos_veiculo
+      - name: infracoes
 
 models:
   - name: quantity_per_vehicle_type
@@ -33,6 +34,49 @@ models:
         tests:
           - not_null
           - unique
+  - name: recidivism_top_10_vehicles
+    description: "Top 10 códigos de infração por recidência nos 6 meses mais recentes, separados por AUTOMOVEL e MOTOCICLO"
+    columns:
+      - name: RANKING_INFRACAO
+        description: "Posição do código no ranking do tipo de veículo"
+        tests:
+          - not_null
+      - name: TIPO_VEICULO
+        description: "AUTOMOVEL ou MOTOCICLO"
+        tests:
+          - not_null
+      - name: CODIGO_INFRACAO
+        description: "Código de infração no formato <código>-<desdobramento>"
+        tests:
+          - not_null
+      - name: DESCRICAO_INFRACAO
+        description: "Descrição oficial da infração"
+        tests:
+          - not_null
+      - name: MESES_COM_REINCIDENCIA
+        description: "Número de meses distintos com infrações pagas dentro do período"
+        tests:
+          - not_null
+      - name: QUANTIDADE_TOTAL_PAGA
+        description: "Infrações pagas do código no período de seis meses"
+        tests:
+          - not_null
+      - name: QUANTIDADE_REINCIDENTE_PAGA
+        description: "Infrações pagas de códigos observados em ao menos dois meses"
+        tests:
+          - not_null
+      - name: PERCENTUAL_REINCIDENCIA
+        description: "Percentual de infrações pagas associadas a reincidência"
+        tests:
+          - not_null
+      - name: PERIODO_INICIO
+        description: "Primeiro mês do período de análise"
+        tests:
+          - not_null
+      - name: PERIODO_FIM
+        description: "Último mês do período de análise"
+        tests:
+          - not_null
   - name: quantity_per_month_paid
     description: "Quantidade total de multas pagas por mês"
     columns:
