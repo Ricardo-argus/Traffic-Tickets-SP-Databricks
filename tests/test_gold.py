@@ -48,49 +48,37 @@ def test_metrics_registry_covers_all_metric_tables():
     assert all(metric["description"] for metric in METRICS.values())
 
 
-def test_metrics_vehicle_sql_counts_only_overdue(spark):
-    _gold_view(spark, [
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 10, "2025-11-01", "VENCIDA"),
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 5, "2025-12-01", "VENCIDA"),
-        (1, "5010-0", "SP", "MOTOCICLETO", "PARTICULAR", 3, "2025-11-01", "VENCIDA"),
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 100, "2025-11-01", "PAGA"),  # ignored: paid
-    ])
-    rows = spark.sql(SQL_METRICS_VEHICLE).collect()
-    assert sorted((r.tipo_veiculo, r.total_multas) for r in rows) == [
-        ("AUTOMOVEL", 15),
-        ("MOTOCICLETO", 3),
-    ]
-    spark.catalog.dropTempView("gold")
+# This metric joins the real tipos_veiculo Delta table, so CI pins the SQL rules
+# instead of executing the query against Unity Catalog.
+def test_metrics_vehicle_sql_counts_only_overdue():
+    for rule in (
+        "FROM gold g",
+        "LEFT JOIN multas_analytics.tipos_veiculo t",
+        "ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO",
+        "WHERE g.STATUS = 'VENCIDA'",
+        "SUM(g.quantidade) AS total_multas",
+        "GROUP BY t.TIPO_VEICULO",
+    ):
+        assert rule in SQL_METRICS_VEHICLE
 
 
-def test_metrics_paid_by_vehicle_thresholds_and_window(spark):
-    _gold_view(spark, [
-        # 60.000 on the same date/type -> HIGH QUANTITY (> 50.000)
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 30000, "2025-11-05", "PAGA"),
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 30000, "2025-11-05", "PAGA"),
-        # 20.001 -> MEDIUM QUANTITY
-        (1, "7455-1", "SP", "MOTOCICLETO", "PARTICULAR", 20001, "2025-12-10", "PAGA"),
-        # exactly 50.000 -> MEDIUM (threshold is strictly > 50.000)
-        (1, "7455-1", "SP", "CAMINHAO", "PARTICULAR", 50000, "2026-01-15", "PAGA"),
-        # 19.999 and exactly 20.000 -> LOW QUANTITY
-        (1, "7455-1", "SP", "ONIBUS", "PARTICULAR", 19999, "2026-02-20", "PAGA"),
-        (1, "7455-1", "SP", "BARCA", "PARTICULAR", 20000, "2026-03-15", "PAGA"),
-        # outside the date window -> excluded
-        (1, "7455-1", "SP", "AUTOMOVEL", "PARTICULAR", 99999, "2025-10-29", "PAGA"),
-        (1, "7455-1", "SP", "AUTOMOVEL", "PARTICULAR", 99999, "2026-09-02", "PAGA"),
-        # overdue -> excluded
-        (1, "5010-0", "SP", "AUTOMOVEL", "PARTICULAR", 99999, "2025-11-05", "VENCIDA"),
-    ])
-    rows = spark.sql(SQL_METRICS_PAID_BY_VEHICLE).collect()
-    status = {(str(r.DATA), r.TIPO_VEICULO): r.Status_quantidade for r in rows}
-    assert status == {
-        ("2025-11-05", "AUTOMOVEL"): "HIGH QUANTITY",
-        ("2025-12-10", "MOTOCICLETO"): "MEDIUM QUANTITY",
-        ("2026-01-15", "CAMINHAO"): "MEDIUM QUANTITY",
-        ("2026-02-20", "ONIBUS"): "LOW QUANTITY",
-        ("2026-03-15", "BARCA"): "LOW QUANTITY",
-    }
-    spark.catalog.dropTempView("gold")
+# This metric joins the real tipos_veiculo Delta table, so CI pins the SQL rules
+# instead of executing the query against Unity Catalog.
+def test_metrics_paid_by_vehicle_thresholds_and_window():
+    for rule in (
+        "FROM gold g",
+        "LEFT JOIN multas_analytics.tipos_veiculo t",
+        "ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO",
+        "WHERE g.STATUS = 'PAGA'",
+        "SUM(g.QUANTIDADE) AS quantidade_multas_pagas",
+        "quantidade_multas_pagas > 50000 THEN 'HIGH QUANTITY'",
+        "quantidade_multas_pagas > 20000 THEN 'MEDIUM QUANTITY'",
+        "ELSE 'LOW QUANTITY'",
+        "GROUP BY g.DATA, t.TIPO_VEICULO",
+        "WHERE to_date(DATA) >= '2025-10-30'",
+        "AND DATA <= '2026-09-01'",
+    ):
+        assert rule in SQL_METRICS_PAID_BY_VEHICLE
 
 
 def test_municipality_sql_pins_business_rules():
