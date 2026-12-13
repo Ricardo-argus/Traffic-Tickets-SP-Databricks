@@ -19,7 +19,6 @@ sync:
     - .env
     - dbt/target
     - dbt/logs
-    - dbt/profiles.yml
     - tests
     - notebook_qa
 
