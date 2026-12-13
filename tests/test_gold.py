@@ -48,37 +48,67 @@ def test_metrics_registry_covers_all_metric_tables():
     assert all(metric["description"] for metric in METRICS.values())
 
 
-# This metric joins the real tipos_veiculo Delta table, so CI pins the SQL rules
-# instead of executing the query against Unity Catalog.
-def test_metrics_vehicle_sql_counts_only_overdue():
-    for rule in (
-        "FROM gold g",
-        "LEFT JOIN multas_analytics.tipos_veiculo t",
-        "ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO",
-        "WHERE g.STATUS = 'VENCIDA'",
-        "SUM(g.quantidade) AS total_multas",
-        "GROUP BY t.TIPO_VEICULO",
-    ):
-        assert rule in SQL_METRICS_VEHICLE
+# Execute the join against a local dimension fixture rather than Unity Catalog.
+def test_metrics_vehicle_sql_counts_only_overdue(spark):
+    spark.createDataFrame([
+        (1, 10, "VENCIDA"),
+        (1, 5, "VENCIDA"),
+        (2, 3, "VENCIDA"),
+        (1, 100, "PAGA"),
+    ], "ID_TIPO_VEICULO INT, QUANTIDADE INT, STATUS STRING").createOrReplaceTempView("gold")
+    spark.createDataFrame([
+        (1, "AUTOMOVEL"), (2, "MOTOCICLO"),
+    ], "ID_TIPO_VEICULO INT, TIPO_VEICULO STRING").createOrReplaceTempView("test_tipos_veiculo")
+    try:
+        sql = SQL_METRICS_VEHICLE.replace("multas_analytics.tipos_veiculo", "test_tipos_veiculo")
+        rows = spark.sql(sql).collect()
+        assert sorted((r.tipo_veiculo, r.total_multas) for r in rows) == [
+            ("AUTOMOVEL", 15), ("MOTOCICLO", 3),
+        ]
+    finally:
+        spark.catalog.dropTempView("gold")
+        spark.catalog.dropTempView("test_tipos_veiculo")
 
 
-# This metric joins the real tipos_veiculo Delta table, so CI pins the SQL rules
-# instead of executing the query against Unity Catalog.
-def test_metrics_paid_by_vehicle_thresholds_and_window():
-    for rule in (
-        "FROM gold g",
-        "LEFT JOIN multas_analytics.tipos_veiculo t",
-        "ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO",
-        "WHERE g.STATUS = 'PAGA'",
-        "SUM(g.QUANTIDADE) AS quantidade_multas_pagas",
-        "quantidade_multas_pagas > 50000 THEN 'HIGH QUANTITY'",
-        "quantidade_multas_pagas > 20000 THEN 'MEDIUM QUANTITY'",
-        "ELSE 'LOW QUANTITY'",
-        "GROUP BY g.DATA, t.TIPO_VEICULO",
-        "WHERE to_date(DATA) >= '2025-10-30'",
-        "AND DATA <= '2026-09-01'",
-    ):
-        assert rule in SQL_METRICS_PAID_BY_VEHICLE
+# Run against local temp views so CI does not need Unity Catalog.
+def test_metrics_paid_by_vehicle_thresholds_and_window(spark):
+    spark.createDataFrame(
+        [
+            (1, 30000, "2025-11-05", "PAGA"),
+            (1, 30000, "2025-11-05", "PAGA"),
+            (2, 20001, "2025-12-10", "PAGA"),
+            (3, 50000, "2026-01-15", "PAGA"),
+            (4, 19999, "2026-02-20", "PAGA"),
+            (5, 20000, "2026-03-15", "PAGA"),
+            (1, 99999, "2025-10-29", "PAGA"),
+            (1, 99999, "2026-09-02", "PAGA"),
+            (1, 99999, "2025-11-05", "VENCIDA"),
+        ],
+        "ID_TIPO_VEICULO INT, QUANTIDADE INT, DATA STRING, STATUS STRING",
+    ).createOrReplaceTempView("gold")
+    spark.createDataFrame(
+        [(1, "AUTOMOVEL"), (2, "MOTOCICLO"), (3, "CAMINHAO"), (4, "ONIBUS"), (5, "BARCA")],
+        "ID_TIPO_VEICULO INT, TIPO_VEICULO STRING",
+    ).createOrReplaceTempView("test_tipos_veiculo")
+    try:
+        query = SQL_METRICS_PAID_BY_VEHICLE.replace(
+            "multas_analytics.tipos_veiculo", "test_tipos_veiculo"
+        )
+        rows = spark.sql(query).collect()
+        status = {
+            (str(r.DATA), r.TIPO_VEICULO): (r.quantidade_multas_pagas, r.Status_quantidade)
+            for r in rows
+        }
+        assert status == {
+            ("2025-11-05", "AUTOMOVEL"): (60000, "HIGH QUANTITY"),
+            ("2025-12-10", "MOTOCICLO"): (20001, "MEDIUM QUANTITY"),
+            ("2026-01-15", "CAMINHAO"): (50000, "MEDIUM QUANTITY"),
+            ("2026-02-20", "ONIBUS"): (19999, "LOW QUANTITY"),
+            ("2026-03-15", "BARCA"): (20000, "LOW QUANTITY"),
+        }
+    finally:
+        spark.catalog.dropTempView("gold")
+        spark.catalog.dropTempView("test_tipos_veiculo")
 
 
 def test_municipality_sql_pins_business_rules():
