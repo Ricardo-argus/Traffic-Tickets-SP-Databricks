@@ -60,7 +60,7 @@ def test_metrics_vehicle_sql_counts_only_overdue(spark):
         (1, "AUTOMOVEL"), (2, "MOTOCICLO"),
     ], "ID_TIPO_VEICULO INT, TIPO_VEICULO STRING").createOrReplaceTempView("test_tipos_veiculo")
     try:
-        sql = SQL_METRICS_VEHICLE.replace("multas_analytics.tipos_veiculo", "test_tipos_veiculo")
+        sql = SQL_METRICS_VEHICLE.replace("workspace.multas_analytics.tipos_veiculo", "test_tipos_veiculo")
         rows = spark.sql(sql).collect()
         assert sorted((r.tipo_veiculo, r.total_multas) for r in rows) == [
             ("AUTOMOVEL", 15), ("MOTOCICLO", 3),
@@ -92,7 +92,7 @@ def test_metrics_paid_by_vehicle_thresholds_and_window(spark):
     ).createOrReplaceTempView("test_tipos_veiculo")
     try:
         query = SQL_METRICS_PAID_BY_VEHICLE.replace(
-            "multas_analytics.tipos_veiculo", "test_tipos_veiculo"
+            "workspace.multas_analytics.tipos_veiculo", "test_tipos_veiculo"
         )
         rows = spark.sql(query).collect()
         status = {
@@ -117,13 +117,13 @@ def test_municipality_sql_pins_business_rules():
 
 
 def test_severity_sql_pins_business_rules():
-    for rule in ("multas_analytics.infracoes", "'GRAVISSIMA'", "'VENCIDA'"):
+    for rule in ("workspace.multas_analytics.infracoes", "'GRAVISSIMA'", "'VENCIDA'"):
         assert rule in SQL_SEVERITY_BY_MUNICIPALITY
 
 
 def test_metrics_severity_sql_pins_business_rules():
     for rule in (
-        "multas_analytics.infracoes",
+        "workspace.multas_analytics.infracoes",
         "i.CODIGO_INFRACAO = g.CODIGO_INFRACAO",
         "'DESCONHECIDA'",
         "EXTRACT(MONTH",
