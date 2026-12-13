@@ -2,8 +2,8 @@ version: 2
 
 sources:
   - name: gold
-    database: workspace
-    schema: multas_analytics
+    database: "{{ env_var('MULTAS_CATALOG') }}"
+    schema: "{{ env_var('MULTAS_SCHEMA') }}"
     tables:
       - name: gold_multas
       - name: tipos_veiculo

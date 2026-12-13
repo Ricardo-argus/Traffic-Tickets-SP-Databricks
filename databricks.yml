@@ -8,6 +8,12 @@ bundle:
 include:
   - resources/*.yml
 
+variables:
+  catalog:
+    default: workspace
+  schema:
+    default: multas_analytics
+
 # Only what the job tasks need is uploaded to the deployment folder.
 sync:
   include:
