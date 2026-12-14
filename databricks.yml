@@ -23,6 +23,8 @@ sync:
   exclude:
     - .git
     - .env
+    - data/multas_pagas_*.csv
+    - data/multas_vencidas_*.csv
     - dbt/target
     - dbt/logs
     - tests
