@@ -1,18 +1,22 @@
 #Shared constants for the pipeline: catalog, paths and table names.
 
-
 import os
 from pathlib import Path
 
 CATALOG = os.getenv("MULTAS_CATALOG", "workspace")
 SCHEMA = os.getenv("MULTAS_SCHEMA", "multas_analytics")
 
-# File paths (source CSVs and exported parquet) 
+# Reference files (bundle data/ folder): RENAINF reference + exported parquet
 DATA_DIR = os.getenv("MULTAS_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data"))
-CSV_PAID = f"{DATA_DIR}/multas_pagas_*.csv"
-CSV_OVERDUE = f"{DATA_DIR}/multas_vencidas_*.csv"
 CSV_INFRACTIONS = f"{DATA_DIR}/tabela-codigo-infracoes-renainf.csv"
 PARQUET_SEVERITY_MUNICIPALITIES = f"{DATA_DIR}/multas_gravidade_per_municipality.parquet"
+
+# Raw landing volume — monthly fines CSVs land here; the Bronze layer ingests
+# them incrementally with Auto Loader (streaming checkpoints in _checkpoints/).
+RAW_VOLUME = os.getenv("MULTAS_RAW_DIR", f"/Volumes/{CATALOG}/{SCHEMA}/raw_multas")
+RAW_DIR_PAID = f"{RAW_VOLUME}/pagas"
+RAW_DIR_OVERDUE = f"{RAW_VOLUME}/vencidas"
+CHECKPOINT_DIR = f"{RAW_VOLUME}/_checkpoints"
 
 # Delta tables — fully qualified (catalog.schema.table):
 TBL_BRONZE_PAID = f"{CATALOG}.{SCHEMA}.multas_pagas"
