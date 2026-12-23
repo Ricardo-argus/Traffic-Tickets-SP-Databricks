@@ -20,7 +20,7 @@ except NameError:
     SRC = os.getenv("MULTAS_SRC", str(_repo / "src"))
 sys.path.insert(0, SRC)
 
- from common.io_delta import (
+from common.io_delta import (
     GOLD_KEY_CONSTRAINTS,
     apply_key_constraints,
     write_delta_table,
