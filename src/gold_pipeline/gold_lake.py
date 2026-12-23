@@ -20,7 +20,12 @@ except NameError:
     SRC = os.getenv("MULTAS_SRC", str(_repo / "src"))
 sys.path.insert(0, SRC)
 
-from common.io_delta import write_delta_table, write_metric_from_sql
+ from common.io_delta import (
+    GOLD_KEY_CONSTRAINTS,
+    apply_key_constraints,
+    write_delta_table,
+    write_metric_from_sql,
+)
 from common.logging_utils import setup_logging
 from common.spark_utils import get_spark_session
 
@@ -200,7 +205,11 @@ def main(spark: SparkSession = None) -> None:
         spark.table(TBL_INFRACOES),
     )
     write_delta_table(spark, gold_fines, TBL_GOLD_FINES)
-    log.info("[gold] gold_multas built from silver and written")
+
+    # Register the fact primary key + star-schema foreign keys in Unity
+    # Catalog (idempotent: re-applies anything a table overwrite may have dropped)
+    apply_key_constraints(spark, GOLD_KEY_CONSTRAINTS)
+    log.info("[gold] gold_multas built from silver and written (keys registered)")
 
     # Read the fines table
     gold = spark.table(TBL_GOLD_FINES)
