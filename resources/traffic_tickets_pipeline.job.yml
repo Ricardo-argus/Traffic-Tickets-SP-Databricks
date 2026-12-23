@@ -34,12 +34,20 @@ resources:
             dependencies:
               - great-expectations>=1.0.0,<2.0.0
 
+      environment_variables:
+        - environment_variables_key: pipeline_vars
+          spec:
+            variables:
+              MULTAS_CATALOG: ${var.catalog}
+              MULTAS_SCHEMA: ${var.schema}
+
       tasks:
         # Bronze: CSVs (data/) -> Delta bronze tables
         - task_key: bronze_lake
           spark_python_task:
             python_file: ../src/bronze_pipeline/bronze_lake.py
           environment_key: default
+          environment_variables_key: pipeline_vars
 
         # Silver: cleaning, dims, dedup, aggregation 
         - task_key: silver_lake
@@ -48,6 +56,7 @@ resources:
           spark_python_task:
             python_file: ../src/silver_pipeline/silver_lake.py
           environment_key: default
+          environment_variables_key: pipeline_vars
 
         # Gold: gold_multas + metric tables + parquet 
         # (parquet export is best-effort: /Workspace is read-only on
@@ -58,6 +67,7 @@ resources:
           spark_python_task:
             python_file: ../src/gold_pipeline/gold_lake.py
           environment_key: default
+          environment_variables_key: pipeline_vars
 
         # GX data-quality gate: expectations over bronze/silver/gold 
         - task_key: gx_validation
@@ -66,6 +76,7 @@ resources:
           spark_python_task:
             python_file: ../src/data_quality/gx_validation.py
           environment_key: gx_env
+          environment_variables_key: pipeline_vars
 
         # dbt: models + tests over the gold/silver tables
         - task_key: dbt_build
@@ -77,3 +88,4 @@ resources:
             project_directory: ../dbt
             profiles_directory: profiles_job
           environment_key: dbt_env
+          environment_variables_key: pipeline_vars

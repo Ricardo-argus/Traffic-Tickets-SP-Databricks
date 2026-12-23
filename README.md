@@ -4,8 +4,8 @@ Pipeline de dados **ponta a ponta** que processa dados públicos de multas de tr
 
 | | |
 | --- | --- |
-| **Volume processado** | ~2,1 milhões de registros brutos (1.350.117 multas pagas + 749.059 vencidas) |
-| **Período dos dados** | Novembro/2025 a Agosto/2026 (snapshots mensais) |
+| **Volume processado** | ~2,1 milhões de registros brutos (1.376.928 multas pagas + 750.679 vencidas) |
+| **Período dos dados** | Novembro/2025 a Setembro/2026 (snapshots mensais) |
 | **Tabelas geradas** | 4 Bronze · 6 Silver · 1 Gold + 4 tabelas de métricas + 1 export parquet |
 | **Testes** | 30 testes pytest (camadas bronze, silver e gold) + testes dbt + gate de qualidade Great Expectations (9 tabelas) |
 
@@ -46,7 +46,7 @@ Este é um projeto de **portfólio em Data Engineering**, desenvolvido para demo
 ##  Arquitetura Medallion
 
 ```text
-CSVs mensais (data/)
+CSVs mensais (UC Volume `raw_multas` — Auto Loader incremental)
       │
       ▼
 Bronze  — ingestão (src/bronze_pipeline)   → multas_pagas · multas_vencidas · infracoes_codes · infracoes_atualizadas
@@ -68,10 +68,10 @@ Análise / Dashboards / Consumo
 
 ###  Bronze — Ingestão
 
-Os três arquivos CSV de origem são lidos e gravados como tabelas Delta com o mínimo de alteração, preservando rastreabilidade:
+Os CSVs mensais das multas ficam em um **UC Volume de landing** (`workspace.multas_analytics.raw_multas`, subpastas `pagas/` e `vencidas/`) e são ingeridos **incrementalmente com Auto Loader**: um *checkpoint* persistido no volume registra os arquivos já processados, de modo que cada run lê **apenas os CSVs novos** — para incorporar um novo mês, basta soltar o arquivo na pasta e rodar o job. As tabelas Bronze são **append-only** (histórico bruto imutável), cada linha carrega as colunas de rastreabilidade `ARQUIVO_ORIGEM` / `DATA_MODIFICACAO_ARQUIVO` (metadados `_metadata` do Auto Loader), e colunas fora do schema caem em `_rescued_data` — um layout alterado na origem nunca quebra a ingestão.
 
-- **`multas_pagas`** (1.350.117 linhas) — lida com schema explícito (`SCHEMA_PAID`), garantindo tipos corretos;
-- **`multas_vencidas`** (749.059 linhas) — leitura com inferência de schema;
+- **`multas_pagas`** (1.376.928 linhas) — Auto Loader com schema explícito (`SCHEMA_PAID`); o header `QTDE` é padronizado para `QUANTIDADE` após a leitura (o Auto Loader casa colunas **por nome**, diferente do batch antigo que casava por posição);
+- **`multas_vencidas`** (750.679 linhas) — Auto Loader com schema explícito (`SCHEMA_OVERDUE`), substituindo a antiga inferência de schema;
 - **`infracoes_codes`** (258 linhas) — tabela RENAINF de códigos de infração, com **sanitização dos nomes de colunas** (espaços, parênteses e acentos especiais → `_`) para compatibilidade com Delta;
 - **`infracoes_atualizadas`** (394 linhas) — **snapshot da dimensão `infracoes` já estipulada** (natureza, fator e valor para todos os códigos aplicados nas multas), mantido **fora do caminho de escrita do pipeline**: nenhum run o apaga, e é a **referência primária** da dimensão na Silver. Novas estipulações entram por MERGE nesta tabela.
 
@@ -86,16 +86,16 @@ O coração do pipeline. Principais transformações aplicadas:
 5. **Agregação no grain** (município, infração, UF da placa, tipo/categoria do veículo, mês, ano) somando as quantidades;
 6. **Geração de chave**: `ID_MULTA` sequencial e coluna `DATA` (`MES` + `ANO` → data `yyyy-MM`);
 7. **Dimensões**: `municipios` (645 linhas), `tipos_veiculo` e `categorias_veiculo` — uniões distintas das duas fontes, com chaves sequenciais geradas na Silver;
-8. **Dimensão `infracoes`** (394 códigos — **um por código efetivamente aplicado nas multas**): enriquecida primeiro pelo snapshot bronze `infracoes_atualizadas` (**referência primária**) e, como fallback, pela RENAINF `infracoes_codes` (natureza derivada da gravidade, fator multiplicador e valores: `GRAVISSIMA` × fator; base por natureza — LEVE 88,38 / MÉDIA 130,16 / GRAVE 195,23 / GRAVÍSSIMA 293,47). Códigos sem referência em nenhum dos dois entram como `DESCONHECIDA` / `'Não informado'` com valores NULL; códigos mortos da RENAINF (nunca aplicados nas multas) são excluídos. Logo após a escrita, o patch SQL **`data/classificacao_infracoes.sql`** re-aplica via MERGE a classificação manual dos **170 códigos sem correspondência na RENAINF** — de modo que as estipulações sobrevivam a qualquer run (dupla proteção: snapshot + patch);
+8. **Dimensão `infracoes`** (395 códigos — **um por código efetivamente aplicado nas multas**): enriquecida primeiro pelo snapshot bronze `infracoes_atualizadas` (**referência primária**) e, como fallback, pela RENAINF `infracoes_codes` (natureza derivada da gravidade, fator multiplicador e valores: `GRAVISSIMA` × fator; base por natureza — LEVE 88,38 / MÉDIA 130,16 / GRAVE 195,23 / GRAVÍSSIMA 293,47). Códigos sem referência em nenhum dos dois entram como `DESCONHECIDA` / `'Não informado'` com valores NULL; códigos mortos da RENAINF (nunca aplicados nas multas) são excluídos. Logo após a escrita, o patch SQL **`data/classificacao_infracoes.sql`** re-aplica via MERGE a classificação manual dos **170 códigos sem correspondência na RENAINF** — de modo que as estipulações sobrevivam a qualquer run (dupla proteção: snapshot + patch);
 9. **Enriquecimento**: coluna `STATUS` (`PAGA` / `VENCIDA`) marcando a origem de cada registro para a consolidação no Gold.
 
-Tabelas geradas: `silver_pagas` (241.797), `silver_vencidas` (144.365), `municipios` (645), `tipos_veiculo`, `categorias_veiculo` e `infracoes` (394).
+Tabelas geradas: `silver_pagas` (268.607), `silver_vencidas` (144.503), `municipios` (645), `tipos_veiculo`, `categorias_veiculo` e `infracoes` (395).
 
 > **Governança das estipulações**: gravidade/fator/valor de novos códigos devem ser estipulados no **`data/classificacao_infracoes.sql`** ou por MERGE no bronze **`infracoes_atualizadas`** — nunca diretamente na dim silver `infracoes`, que é reconstruída (e re-patcheada) a cada run.
 
 ###  Gold — Consolidação e Métricas
 
-A tabela **`gold_multas`** (386.162 linhas · 3.028.630 multas) é construída nesta camada pelo `gold_lake.py`: união das duas silver (`unionByName`), preenchimento de veículos não identificados (`TIPO`/`CATEGORIA` nulos) como `'Nao Identificado'`, troca das descrições de veículo pelas **chaves surrogate** (`ID_TIPO_VEICULO` / `ID_CATEGORIA_VEICULO`) e **`VALOR_TOTAL` = `QUANTIDADE` × `VALOR_ESTIMADO`** via join com a dimensão `infracoes` (soma total ≈ **R$ 1,63 bilhão**).
+A tabela **`gold_multas`** (413.110 linhas · 3.255.280 multas) é construída nesta camada pelo `gold_lake.py`: união das duas silver (`unionByName`), preenchimento de veículos não identificados (`TIPO`/`CATEGORIA` nulos) como `'Nao Identificado'`, troca das descrições de veículo pelas **chaves surrogate** (`ID_TIPO_VEICULO` / `ID_CATEGORIA_VEICULO`) e **`VALOR_TOTAL` = `QUANTIDADE` × `VALOR_ESTIMADO`** via join com a dimensão `infracoes` (soma total ≈ **R$ 1,76 bilhão**).
 
 Sobre a `gold_multas` são construídas quatro tabelas de métricas em SQL (+ dimensão `infracoes` na métrica de gravidade) e um export em parquet. Todas gravadas no mesmo schema **`multas_analytics`** (catálogo `workspace`) das demais tabelas:
 

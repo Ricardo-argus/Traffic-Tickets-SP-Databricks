@@ -18,7 +18,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.functions import col, monotonically_increasing_id, row_number
 from pyspark.sql.window import Window
-from common.io_delta import write_delta_table
+from common.io_delta import SILVER_KEY_CONSTRAINTS, apply_key_constraints, write_delta_table
 from common.logging_utils import setup_logging
 from common.spark_utils import get_spark_session
 
@@ -340,6 +340,10 @@ def main(spark: SparkSession = None) -> None:
     log.info("[silver] STEP 5: writing silver tables to Delta Lake...")
     write_delta_table(spark, silver_paid, TBL_SILVER_PAID)
     write_delta_table(spark, silver_overdue, TBL_SILVER_OVERDUE)
+
+    # Register the dimension + silver primary keys in Unity Catalog
+    # (idempotent: re-applies anything a table overwrite may have dropped)
+    apply_key_constraints(spark, SILVER_KEY_CONSTRAINTS)
     log.info("[silver] SILVER PIPELINE FINISHED")
 
 
