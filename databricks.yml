@@ -8,6 +8,12 @@ bundle:
 include:
   - resources/*.yml
 
+variables:
+  catalog:
+    default: workspace
+  schema:
+    default: multas_analytics
+
 # Only what the job tasks need is uploaded to the deployment folder.
 sync:
   include:
@@ -17,9 +23,10 @@ sync:
   exclude:
     - .git
     - .env
+    - data/multas_pagas_*.csv
+    - data/multas_vencidas_*.csv
     - dbt/target
     - dbt/logs
-    - dbt/profiles.yml
     - tests
     - notebook_qa
 

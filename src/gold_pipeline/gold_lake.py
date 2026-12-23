@@ -20,7 +20,12 @@ except NameError:
     SRC = os.getenv("MULTAS_SRC", str(_repo / "src"))
 sys.path.insert(0, SRC)
 
-from common.io_delta import write_delta_table, write_metric_from_sql
+from common.io_delta import (
+    GOLD_KEY_CONSTRAINTS,
+    apply_key_constraints,
+    write_delta_table,
+    write_metric_from_sql,
+)
 from common.logging_utils import setup_logging
 from common.spark_utils import get_spark_session
 
@@ -28,6 +33,7 @@ from common.config import (
     PARQUET_SEVERITY_MUNICIPALITIES,
     TBL_GOLD_FINES,
     TBL_INFRACOES,
+    TBL_MUNICIPALITIES,
     TBL_METRICS_SEVERITY,
     TBL_METRICS_MUNICIPALITIES,
     TBL_METRICS_PAID_BY_VEHICLE,
@@ -74,7 +80,7 @@ def build_gold_fines(paid: DataFrame, overdue: DataFrame, vehicle_types: DataFra
     )
 
 # METRICS BY MUNICIPALITY
-SQL_METRICS_MUNICIPALITIES = """
+SQL_METRICS_MUNICIPALITIES = f"""
 SELECT
     SUM(g.quantidade) AS total_multas,
     CASE 
@@ -87,7 +93,7 @@ SELECT
         ELSE 'BAIXA'
     END AS impacto_regional
 FROM gold g
-LEFT JOIN multas_analytics.municipios m 
+LEFT JOIN {TBL_MUNICIPALITIES} m 
     ON m.ID_MUNICIPIO = g.ID_MUNICIPIO
 WHERE g.STATUS = 'VENCIDA'
 GROUP BY m.MUNICIPIO
@@ -96,12 +102,12 @@ ORDER BY total_multas DESC
 
 # METRICS BY VEHICLE TYPE
 # gold_multas stores only the surrogate key; the description comes from the dim.
-SQL_METRICS_VEHICLE = """
+SQL_METRICS_VEHICLE = f"""
 SELECT 
     t.TIPO_VEICULO AS tipo_veiculo,
     SUM(g.quantidade) AS total_multas
 FROM gold g
-LEFT JOIN multas_analytics.tipos_veiculo t
+LEFT JOIN {TBL_VEHICLE_TYPES} t
     ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO
 WHERE g.STATUS = 'VENCIDA'
 GROUP BY t.TIPO_VEICULO
@@ -109,14 +115,14 @@ ORDER BY total_multas DESC
 """
 
 # METRICS BY SEVERITY (MONTH/YEAR)
-SQL_METRICS_SEVERITY = """
+SQL_METRICS_SEVERITY = f"""
 SELECT 
     CASE WHEN i.NATUREZA IS NULL THEN 'DESCONHECIDA' ELSE i.NATUREZA END AS gravidade,
     SUM(g.quantidade) AS total_multas,
     EXTRACT(MONTH FROM g.DATA) AS mes,
     EXTRACT(YEAR FROM g.DATA) AS ano
 FROM gold g
-LEFT JOIN multas_analytics.infracoes i 
+LEFT JOIN {TBL_INFRACOES} i 
     ON i.CODIGO_INFRACAO = g.CODIGO_INFRACAO
 WHERE g.STATUS = 'VENCIDA'
 GROUP BY gravidade, mes, ano
@@ -124,14 +130,14 @@ ORDER BY total_multas DESC
 """
 
 # Metric for the quantity of paid fines per date and vehicle type since 2025
-SQL_METRICS_PAID_BY_VEHICLE = """
+SQL_METRICS_PAID_BY_VEHICLE = f"""
 WITH paid_per_vehicle AS (
     SELECT
         g.DATA,
         SUM(g.QUANTIDADE) AS quantidade_multas_pagas,
         t.TIPO_VEICULO
     FROM gold g
-    LEFT JOIN multas_analytics.tipos_veiculo t
+    LEFT JOIN {TBL_VEHICLE_TYPES} t
         ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO
     WHERE g.STATUS = 'PAGA'
     GROUP BY g.DATA, t.TIPO_VEICULO
@@ -152,15 +158,15 @@ AND DATA <= '2026-09-01'
 ORDER BY quantidade_multas_pagas DESC;"""
 
 # SEVERE INFRACTIONS BY MUNICIPALITY metrics (parquet export)
-SQL_SEVERITY_BY_MUNICIPALITY = """
+SQL_SEVERITY_BY_MUNICIPALITY = f"""
 SELECT 
     g.ID_MUNICIPIO,
     m.MUNICIPIO,
     SUM(g.quantidade) AS total_multas
-FROM multas_analytics.gold_multas g 
-LEFT JOIN multas_analytics.infracoes i 
+FROM {TBL_GOLD_FINES} g 
+LEFT JOIN {TBL_INFRACOES} i 
     ON i.CODIGO_INFRACAO = g.codigo_infracao
-LEFT JOIN multas_analytics.municipios m 
+LEFT JOIN {TBL_MUNICIPALITIES} m 
     ON m.ID_MUNICIPIO = g.ID_MUNICIPIO
 WHERE g.STATUS = 'VENCIDA'
 AND i.NATUREZA = 'GRAVISSIMA'
@@ -199,7 +205,11 @@ def main(spark: SparkSession = None) -> None:
         spark.table(TBL_INFRACOES),
     )
     write_delta_table(spark, gold_fines, TBL_GOLD_FINES)
-    log.info("[gold] gold_multas built from silver and written")
+
+    # Register the fact primary key + star-schema foreign keys in Unity
+    # Catalog (idempotent: re-applies anything a table overwrite may have dropped)
+    apply_key_constraints(spark, GOLD_KEY_CONSTRAINTS)
+    log.info("[gold] gold_multas built from silver and written (keys registered)")
 
     # Read the fines table
     gold = spark.table(TBL_GOLD_FINES)

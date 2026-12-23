@@ -2,8 +2,8 @@ version: 2
 
 sources:
   - name: silver
-    database: workspace
-    schema: multas_analytics
+    database: "{{ env_var('MULTAS_CATALOG') }}"
+    schema: "{{ env_var('MULTAS_SCHEMA') }}"
     tables:
       - name: silver_pagas
       - name: silver_vencidas
