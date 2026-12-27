@@ -64,16 +64,17 @@ VALOR_BASE_POR_NATUREZA = {
 # Infraction natures that do not map to a base value
 NATUREZA_DESCONHECIDA = "DESCONHECIDA"
 
+# Rename columns in Multas Vencidas
 def rename_overdue_columns(df: DataFrame) -> DataFrame:
     for old_name, new_name in RENAME_MAP.items():
         df = df.withColumnRenamed(old_name, new_name)
     return df
 
-
+# Filter by municipalities with null names associated
 def filter_null_municipalities(df: DataFrame) -> DataFrame:
     return df.filter(F.col("MUNICIPIO").isNotNull())
 
-
+# fill paid quantities that are null with quantity 1
 def fill_paid_quantities(df: DataFrame) -> DataFrame:
     return df.fillna({"QUANTIDADE": 1})
 
@@ -170,6 +171,7 @@ def _standardize_renainf(infracoes: DataFrame) -> DataFrame:
          .when(g.contains("leve"), F.lit("LEVE"))
          .otherwise(F.lit(NATUREZA_DESCONHECIDA))
     )
+
     # nullif before the cast: under ANSI mode, casting the empty no-match string
     fator_texto = F.nullif(F.regexp_extract(gravidade, r"(\d+)\s*X", 1), F.lit(""))
     fator = (
@@ -260,9 +262,10 @@ def build_infracoes_dim(paid: DataFrame, overdue: DataFrame, infracoes_atualizad
             )
     )
 
-
+# add new column STATUS to include in merge
 def add_status(df: DataFrame, status: str) -> DataFrame:
     return df.withColumn("STATUS", F.lit(status))
+
 
 def main(spark: SparkSession = None) -> None:
     spark = spark or get_spark_session()

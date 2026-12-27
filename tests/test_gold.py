@@ -152,13 +152,12 @@ def test_build_gold_fines_unions_fills_prices_and_swaps_surrogate_keys(spark):
         "CODIGO_INFRACAO STRING, VALOR_ESTIMADO DECIMAL(10,2)"
     )
     gold = build_gold_fines(paid, overdue, types, categories, infracoes)
-    assert gold.columns == GOLD_ORDER  # VALOR_TOTAL sits right after QUANTIDADE
+    assert gold.columns == GOLD_ORDER  
     rows = gold.orderBy("ID_MUNICIPIO").collect()
     assert [(r.ID_TIPO_VEICULO, r.ID_CATEGORIA_VEICULO, r.STATUS) for r in rows] == [
         (1, 1, "PAGA"),
-        (22, 11, "VENCIDA"),  # nulls filled with 'Nao Identificado' and mapped to their surrogate keys
+        (22, 11, "VENCIDA"),  
     ]
-    # VALOR_TOTAL = QUANTIDADE * VALOR_ESTIMADO; no dim value -> NULL
     assert [str(r.VALOR_TOTAL) for r in rows] == ["1760.82", "None"]
 
 

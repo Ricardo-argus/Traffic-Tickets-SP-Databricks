@@ -59,8 +59,6 @@ resources:
           environment_variables_key: pipeline_vars
 
         # Gold: gold_multas + metric tables + parquet 
-        # (parquet export is best-effort: /Workspace is read-only on
-        #  serverless job compute, the task logs a warning and continues)
         - task_key: gold_lake
           depends_on:
             - task_key: silver_lake
