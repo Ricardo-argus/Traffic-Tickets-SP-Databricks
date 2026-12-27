@@ -145,8 +145,8 @@ def test_build_infracoes_dim_covers_fines_codes_with_renainf_detail(spark):
     ], fines_cols)
     overdue = spark.createDataFrame([
         ("5029-1", "Deveres após acidente"),
-        ("7633-2", "Dirigir manuseando telefone celular"),  # absent from RENAINF
-        ("5185-1", None),  # null description in the fines source
+        ("7633-2", "Dirigir manuseando telefone celular"), 
+        ("5185-1", None),
         ("5045-0", "d"), ("7617-0", "d"), ("7579-0", "d"),
         ("5223-1", "d"), ("5207-0", "d"), ("5240-1", "d"), ("5002-0", "d"),
     ], fines_cols)
@@ -165,7 +165,7 @@ def test_build_infracoes_dim_covers_fines_codes_with_renainf_detail(spark):
         (5002, 0, "d", "257", "Proprietário", "---", "MUNIC"),  # unknown nature
         (5555, 0, "só na RENAINF", "999", "Condutor", "5 - Grave", "MUNICIPAL"),  # never applied in fines
     ], INFRACTIONS_SCHEMA)
-    # empty stipulated snapshot: exercises the pure build (pre-patch state)
+
     atualizadas = spark.createDataFrame([], (
         "CODIGO_INFRACAO STRING, CODIGO INT, DESDOBRAMENTO INT, DESCRICAO_INFRACAO STRING, "
         "AMPARO_LEGAL STRING, INFRATOR STRING, ORGAO_COMPETENTE STRING, GRAVIDADE_ORIGINAL STRING, "
@@ -229,12 +229,12 @@ def test_build_infracoes_dim_covers_fines_codes_with_renainf_detail(spark):
 def test_build_infracoes_dim_prefers_snapshot_over_renainf(spark):
     fines_cols = "CODIGO_INFRACAO STRING, DESCRICAO_INFRACAO STRING"
     paid = spark.createDataFrame([
-        ("7633-2", "Dirigir manuseando telefone celular"),  # stipulated in the snapshot only
-        ("5010-0", "d"),                                   # in both: snapshot wins
+        ("7633-2", "Dirigir manuseando telefone celular"),  
+        ("5010-0", "d"),                                  
     ], fines_cols)
     overdue = spark.createDataFrame([
-        ("5185-1", None),  # RENAINF fallback path
-        ("9999-9", "Código novo sem referência"),  # in no reference at all
+        ("5185-1", None),  
+        ("9999-9", "Código novo sem referência"),  
     ], fines_cols)
     atualizadas = spark.createDataFrame([
         # stipulated: absent from RENAINF, values come from the bronze snapshot
@@ -291,7 +291,7 @@ def test_classificacao_sql_patch_covers_all_170_codes():
     assert "MERGE INTO workspace.multas_analytics.infracoes" in statements[0]
     codes = re.findall(r"\('(\d+-\d+)',\s*'([A-Z]+)',\s*(\d+|NULL)\)", statements[0])
     assert len(codes) == 170
-    assert len({codigo for codigo, _, _ in codes}) == 170  # no duplicates
+    assert len({codigo for codigo, _, _ in codes}) == 170  
     counts = Counter(natureza for _, natureza, _ in codes)
     assert dict(counts) == {"GRAVISSIMA": 93, "GRAVE": 51, "MEDIA": 21, "LEVE": 5}
     # fator only for gravíssima, and always greater than 1X

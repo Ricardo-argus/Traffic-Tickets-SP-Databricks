@@ -25,14 +25,11 @@ def test_sanitize_keeps_clean_names(spark):
 
 
 def test_sanitize_real_infraction_headers(spark):
-    # Header names that actually come from the RENAINF reference CSV
     df = spark.createDataFrame([("x", "y")], "`Código da Infração` STRING, `Amparo Legal (CTB)` STRING")
     assert sanitize_column_names(df).columns == ["Código_da_Infração", "Amparo_Legal__CTB_"]
 
 
 def test_schema_paid_matches_source_columns():
-    # Header kept literal (QTDE): Auto Loader matches CSV columns BY NAME,
-    # so the schema must mirror the file headers exactly.
     assert SCHEMA_PAID.names == [
         "ID_MUNICIPIO", "MUNICIPIO", "CODIGO_INFRACAO", "DESCRICAO_INFRACAO",
         "UF_PLACA_VEICULO", "TIPO_VEICULO", "CATEGORIA_VEICULO",
@@ -109,11 +106,10 @@ def test_files_to_copy_returns_only_missing():
         {"name": "multas_pagas_jan26.csv", "size": 10, "path": "/repo/data/multas_pagas_jan26.csv"},
         {"name": "multas_pagas_fev26.csv", "size": 10, "path": "/repo/data/multas_pagas_fev26.csv"},
     ]
-    # fev26 already landed in the volume; only jan26 is new
     result = files_to_copy(source, {"multas_pagas_fev26.csv"})
     assert [entry["name"] for entry in result] == ["multas_pagas_jan26.csv"]
 
-
+# test synxc_monthly_csvs
 def test_sync_monthly_csvs_copies_only_missing():
     data_dir, target = "/repo/data", "/vol/pagas"
     fake = _FakeDbutils({
@@ -128,7 +124,7 @@ def test_sync_monthly_csvs_copies_only_missing():
 
     copied = sync_monthly_csvs(fake, data_dir=data_dir, rules=rules)
 
-    assert copied == 1  # only jan26; fev26 already there, RENAINF not matched
+    assert copied == 1  
     assert fake.copies == [(f"{data_dir}/multas_pagas_jan26.csv", f"{target}/multas_pagas_jan26.csv")]
 
     # Idempotent: re-running the sync copies nothing
