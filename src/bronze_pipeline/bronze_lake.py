@@ -128,8 +128,7 @@ def files_to_copy(source_entries, target_names):
 
 
 # Copies new monthly CSVs from the bundle data/ folder into the raw volume
-# landing zone. Files already in the volume are never re-copied (nor overwritten):
-# republishing a corrected month requires a new filename or a manual fix.
+# landing zone.
 def sync_monthly_csvs(dbutils, data_dir=DATA_DIR, rules=SYNC_RULES) -> int:
     copied = 0
     for name, rule in rules.items():
@@ -173,8 +172,7 @@ def ingest_incremental(spark: SparkSession, name: str, source: dict) -> int:
         )
     )
     # Auto Loader (rescue mode) matches CSV columns BY NAME, unlike the old
-    # batch read that matched BY POSITION — header names are kept literal in the
-    # schemas and standardized here so downstream layers keep their contracts.
+    # batch read that matched BY POSITION 
     for old_name, new_name in source.get("rename", {}).items():
         raw = raw.withColumnRenamed(old_name, new_name)
     query = (
@@ -195,7 +193,7 @@ def ingest_incremental(spark: SparkSession, name: str, source: dict) -> int:
 def main(spark: SparkSession = None) -> None:
     spark = spark or get_spark_session()
 
-    # STEP 0: copy new monthly CSVs from data/ into the raw volume landing zone
+    # copy new monthly CSVs from data/ into the raw volume landing zone
     if dbutils is not None:
         copied = sync_monthly_csvs(dbutils)
         log.info("[bronze] STEP 0: synced %d new CSV(s) from data/ to the raw volume", copied)
@@ -203,12 +201,12 @@ def main(spark: SparkSession = None) -> None:
         log.warning("[bronze] STEP 0 skipped: dbutils unavailable — drop new CSVs "
                     "directly in the raw volume to have them ingested")
 
-    # STEP 1: fines CSVs — incremental Auto Loader ingestion (only new files)
+    # fines CSVs — incremental Auto Loader ingestion (only new files)
     log.info("[bronze] STEP 1: Auto Loader incremental ingestion...")
     for name, source in FINES_SOURCES.items():
         ingest_incremental(spark, name, source)
 
-    # STEP 2: reference sources (RENAINF) — batch overwrite, small static file
+    # reference sources (RENAINF) — batch overwrite, small static file
     log.info("[bronze] STEP 2: reference sources (batch overwrite)...")
     for name, source in REFERENCE_SOURCES.items():
         df = read_source(spark, source)
