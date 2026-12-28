@@ -11,8 +11,7 @@ DATA_DIR = os.getenv("MULTAS_DATA_DIR", str(Path(__file__).resolve().parents[2] 
 CSV_INFRACTIONS = f"{DATA_DIR}/tabela-codigo-infracoes-renainf.csv"
 PARQUET_SEVERITY_MUNICIPALITIES = f"{DATA_DIR}/multas_gravidade_per_municipality.parquet"
 
-# Raw landing volume — monthly fines CSVs land here; the Bronze layer ingests
-# them incrementally with Auto Loader (streaming checkpoints in _checkpoints/).
+# Raw landing volume — monthly fines CSVs land here; the Bronze layer ingests them incrementally with Auto Loader
 RAW_VOLUME = os.getenv("MULTAS_RAW_DIR", f"/Volumes/{CATALOG}/{SCHEMA}/raw_multas")
 RAW_DIR_PAID = f"{RAW_VOLUME}/pagas"
 RAW_DIR_OVERDUE = f"{RAW_VOLUME}/vencidas"
@@ -33,8 +32,10 @@ TBL_SILVER_PAID = f"{CATALOG}.{SCHEMA}.silver_pagas"
 TBL_SILVER_OVERDUE = f"{CATALOG}.{SCHEMA}.silver_vencidas"
 TBL_GOLD_FINES = f"{CATALOG}.{SCHEMA}.gold_multas"
 
-# Gold metrics — same schema as every other table (multas_analytics)
+# Gold metrics — same schema multas_analytics
 TBL_METRICS_MUNICIPALITIES = f"{CATALOG}.{SCHEMA}.multas_metricas_municipios"
 TBL_METRICS_VEHICLE = f"{CATALOG}.{SCHEMA}.multas_metricas_veiculo"
 TBL_METRICS_SEVERITY = f"{CATALOG}.{SCHEMA}.multas_metricas_gravidade"
 TBL_METRICS_PAID_BY_VEHICLE = f"{CATALOG}.{SCHEMA}.quantidade_multas_pagas_por_veiculo"
+TBL_METRICS_TOP_INFRACOES_PAID = f"{CATALOG}.{SCHEMA}.top_infracoes_pagas_por_veiculo"
+TBL_METRICS_TOP_INFRACOES_OVERDUE = f"{CATALOG}.{SCHEMA}.top_infracoes_vencidas_por_veiculo"
