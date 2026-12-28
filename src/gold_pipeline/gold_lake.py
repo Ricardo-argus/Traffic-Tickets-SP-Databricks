@@ -37,6 +37,8 @@ from common.config import (
     TBL_METRICS_SEVERITY,
     TBL_METRICS_MUNICIPALITIES,
     TBL_METRICS_PAID_BY_VEHICLE,
+    TBL_METRICS_TOP_INFRACOES_PAID,
+    TBL_METRICS_TOP_INFRACOES_OVERDUE,
     TBL_METRICS_VEHICLE,
     TBL_SILVER_OVERDUE,
     TBL_SILVER_PAID,
@@ -157,6 +159,86 @@ WHERE to_date(DATA) >= '2025-10-30'
 AND DATA <= '2026-09-01'
 ORDER BY quantidade_multas_pagas DESC;"""
 
+# TOP 20 INFRACTIONS BY PAID QUANTITY PER VEHICLE TYPE
+# For each vehicle type, the 20 infractions with the most paid fines.
+SQL_METRICS_TOP_INFRACOES_PAID = f"""
+WITH pagamentos AS (
+    SELECT
+        t.TIPO_VEICULO AS tipo_veiculo,
+        g.CODIGO_INFRACAO,
+        SUM(g.QUANTIDADE) AS total_pagamentos
+    FROM gold g
+    LEFT JOIN {TBL_VEHICLE_TYPES} t
+        ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO
+    WHERE g.STATUS = 'PAGA'
+    GROUP BY t.TIPO_VEICULO, g.CODIGO_INFRACAO
+),
+ranked AS (
+    SELECT
+        tipo_veiculo,
+        CODIGO_INFRACAO,
+        total_pagamentos,
+        ROW_NUMBER() OVER (
+            PARTITION BY tipo_veiculo
+            ORDER BY total_pagamentos DESC, CODIGO_INFRACAO
+        ) AS ranking
+    FROM pagamentos
+)
+SELECT
+    r.tipo_veiculo,
+    r.ranking,
+    r.CODIGO_INFRACAO,
+    CASE
+        WHEN i.DESCRICAO_INFRACAO IS NULL THEN 'DESCONHECIDA'
+        ELSE i.DESCRICAO_INFRACAO
+    END AS descricao_infracao,
+    r.total_pagamentos
+FROM ranked r
+LEFT JOIN {TBL_INFRACOES} i
+    ON i.CODIGO_INFRACAO = r.CODIGO_INFRACAO
+WHERE r.ranking <= 20
+ORDER BY r.tipo_veiculo, r.ranking"""
+
+# TOP 20 INFRACTIONS BY OVERDUE QUANTITY PER VEHICLE TYPE
+# For each vehicle type, the 20 infractions with the most overdue fines.
+SQL_METRICS_TOP_INFRACOES_OVERDUE = f"""
+WITH vencidas AS (
+    SELECT
+        t.TIPO_VEICULO AS tipo_veiculo,
+        g.CODIGO_INFRACAO,
+        SUM(g.QUANTIDADE) AS total_vencidas
+    FROM gold g
+    LEFT JOIN {TBL_VEHICLE_TYPES} t
+        ON t.ID_TIPO_VEICULO = g.ID_TIPO_VEICULO
+    WHERE g.STATUS = 'VENCIDA'
+    GROUP BY t.TIPO_VEICULO, g.CODIGO_INFRACAO
+),
+ranked AS (
+    SELECT
+        tipo_veiculo,
+        CODIGO_INFRACAO,
+        total_vencidas,
+        ROW_NUMBER() OVER (
+            PARTITION BY tipo_veiculo
+            ORDER BY total_vencidas DESC, CODIGO_INFRACAO
+        ) AS ranking
+    FROM vencidas
+)
+SELECT
+    r.tipo_veiculo,
+    r.ranking,
+    r.CODIGO_INFRACAO,
+    CASE
+        WHEN i.DESCRICAO_INFRACAO IS NULL THEN 'DESCONHECIDA'
+        ELSE i.DESCRICAO_INFRACAO
+    END AS descricao_infracao,
+    r.total_vencidas
+FROM ranked r
+LEFT JOIN {TBL_INFRACOES} i
+    ON i.CODIGO_INFRACAO = r.CODIGO_INFRACAO
+WHERE r.ranking <= 20
+ORDER BY r.tipo_veiculo, r.ranking"""
+
 # SEVERE INFRACTIONS BY MUNICIPALITY metrics (parquet export)
 SQL_SEVERITY_BY_MUNICIPALITY = f"""
 SELECT 
@@ -179,6 +261,8 @@ METRICS = {
     TBL_METRICS_VEHICLE: {"sql": SQL_METRICS_VEHICLE, "description": "overdue fines by vehicle type"},
     TBL_METRICS_SEVERITY: {"sql": SQL_METRICS_SEVERITY, "description": "overdue fines by severity, month and year"},
     TBL_METRICS_PAID_BY_VEHICLE: {"sql": SQL_METRICS_PAID_BY_VEHICLE, "description": "paid fines by date and vehicle type"},
+    TBL_METRICS_TOP_INFRACOES_PAID: {"sql": SQL_METRICS_TOP_INFRACOES_PAID, "description": "top 20 infractions by paid quantity per vehicle type"},
+    TBL_METRICS_TOP_INFRACOES_OVERDUE: {"sql": SQL_METRICS_TOP_INFRACOES_OVERDUE, "description": "top 20 infractions by overdue quantity per vehicle type"},
 }
 
 # Exports one of the metrics to parquet
