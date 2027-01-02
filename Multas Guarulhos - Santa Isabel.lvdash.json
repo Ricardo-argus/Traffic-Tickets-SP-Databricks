@@ -1,0 +1,740 @@
+{
+  "datasets": [
+    {
+      "name": "top_infracoes_guarulhos",
+      "displayName": "Top Infrações por Tipo de Veículo — Guarulhos",
+      "config": {
+        "source": "WITH agg AS (\n  SELECT t.TIPO_VEICULO AS tipo_veiculo,\n         i.CODIGO_INFRACAO AS codigo_infracao,\n         COALESCE(i.DESCRICAO_INFRACAO, 'DESCONHECIDA') AS descricao_infracao,\n         SUM(g.QUANTIDADE) AS total_por_infracao\n  FROM workspace.multas_analytics.gold_multas g\n  JOIN workspace.multas_analytics.municipios m\n    ON g.ID_MUNICIPIO = m.ID_MUNICIPIO\n  JOIN workspace.multas_analytics.tipos_veiculo t\n    ON g.ID_TIPO_VEICULO = t.ID_TIPO_VEICULO\n  LEFT JOIN workspace.multas_analytics.infracoes i\n    ON g.CODIGO_INFRACAO = i.CODIGO_INFRACAO\n  WHERE m.MUNICIPIO = 'GUARULHOS'\n  GROUP BY t.TIPO_VEICULO, i.CODIGO_INFRACAO, COALESCE(i.DESCRICAO_INFRACAO, 'DESCONHECIDA')\n), ranked AS (\n  SELECT tipo_veiculo, codigo_infracao, descricao_infracao, total_por_infracao,\n         ROW_NUMBER() OVER (PARTITION BY tipo_veiculo ORDER BY total_por_infracao DESC) AS ranking\n  FROM agg\n) SELECT tipo_veiculo, codigo_infracao, descricao_infracao, total_por_infracao, ranking FROM ranked WHERE ranking <= 10",
+        "measures": [
+          {
+            "name": "total_multas",
+            "expr": "SUM(total_por_infracao)",
+            "displayName": "Total de Multas"
+          }
+        ],
+        "version": "1.1",
+        "comment": "Top 10 infrações mais cometidas por tipo de veículo no município de Guarulhos (todas as situações, pagas e vencidas)",
+        "dimensions": [
+          {
+            "name": "tipo_veiculo",
+            "expr": "tipo_veiculo"
+          },
+          {
+            "name": "codigo_infracao",
+            "expr": "codigo_infracao"
+          },
+          {
+            "name": "descricao_infracao",
+            "expr": "descricao_infracao"
+          },
+          {
+            "name": "ranking",
+            "expr": "ranking"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multas_guarulhos",
+      "displayName": "Multas por Mês, Tipo e Status — Guarulhos",
+      "config": {
+        "source": "SELECT DATE_TRUNC('month', g.DATA) AS mes,\n       g.STATUS AS status_multa,\n       t.TIPO_VEICULO AS tipo_veiculo,\n       g.QUANTIDADE AS quantidade,\n       g.VALOR_TOTAL AS valor_total\nFROM workspace.multas_analytics.gold_multas g JOIN workspace.multas_analytics.municipios m\n  ON g.ID_MUNICIPIO = m.ID_MUNICIPIO\nJOIN workspace.multas_analytics.tipos_veiculo t\n  ON g.ID_TIPO_VEICULO = t.ID_TIPO_VEICULO\nWHERE m.MUNICIPIO = 'GUARULHOS'",
+        "measures": [
+          {
+            "name": "total_multas",
+            "expr": "SUM(quantidade)",
+            "displayName": "Total de Multas"
+          },
+          {
+            "name": "valor_total_multas",
+            "expr": "SUM(valor_total)",
+            "displayName": "Valor Total Pago (R$)",
+            "format": {
+              "type": "currency",
+              "currencyCode": "BRL",
+              "abbreviation": "compact"
+            }
+          },
+          {
+            "name": "valor_medio_multa",
+            "expr": "SUM(valor_total) / NULLIF(SUM(quantidade), 0)",
+            "displayName": "Valor Médio da Multa (R$)",
+            "format": {
+              "type": "currency",
+              "currencyCode": "BRL",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 2.0
+              }
+            }
+          }
+        ],
+        "version": "1.1",
+        "comment": "Multas do município de Guarulhos por mês, tipo de veículo e status (fonte gold_multas)",
+        "dimensions": [
+          {
+            "name": "mes",
+            "expr": "mes",
+            "format": {
+              "type": "date",
+              "dateFormat": "locale_short_month"
+            }
+          },
+          {
+            "name": "status_multa",
+            "expr": "status_multa"
+          },
+          {
+            "name": "tipo_veiculo",
+            "expr": "tipo_veiculo"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multas_santa_isabel",
+      "displayName": "Multas por Mês, Tipo e Status — Santa Isabel",
+      "config": {
+        "source": "SELECT DATE_TRUNC('month', g.DATA) AS mes,\n       g.STATUS AS status_multa,\n       t.TIPO_VEICULO AS tipo_veiculo,\n       g.QUANTIDADE AS quantidade,\n       g.VALOR_TOTAL AS valor_total\nFROM workspace.multas_analytics.gold_multas g JOIN workspace.multas_analytics.municipios m\n  ON g.ID_MUNICIPIO = m.ID_MUNICIPIO\nJOIN workspace.multas_analytics.tipos_veiculo t\n  ON g.ID_TIPO_VEICULO = t.ID_TIPO_VEICULO\nWHERE m.MUNICIPIO = 'SANTA ISABEL'",
+        "measures": [
+          {
+            "name": "total_multas",
+            "expr": "SUM(quantidade)",
+            "displayName": "Total de Multas"
+          },
+          {
+            "name": "valor_total_multas",
+            "expr": "SUM(valor_total)",
+            "displayName": "Valor Total Pago (R$)",
+            "format": {
+              "type": "currency",
+              "currencyCode": "BRL",
+              "abbreviation": "compact"
+            }
+          },
+          {
+            "name": "valor_medio_multa",
+            "expr": "SUM(valor_total) / NULLIF(SUM(quantidade), 0)",
+            "displayName": "Valor Médio da Multa (R$)",
+            "format": {
+              "type": "currency",
+              "currencyCode": "BRL",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 2.0
+              }
+            }
+          }
+        ],
+        "version": "1.1",
+        "comment": "Multas do município de Santa Isabel por mês, tipo de veículo e status (fonte gold_multas)",
+        "dimensions": [
+          {
+            "name": "mes",
+            "expr": "mes",
+            "format": {
+              "type": "date",
+              "dateFormat": "locale_short_month"
+            }
+          },
+          {
+            "name": "status_multa",
+            "expr": "status_multa"
+          },
+          {
+            "name": "tipo_veiculo",
+            "expr": "tipo_veiculo"
+          }
+        ]
+      }
+    },
+    {
+      "name": "top_infracoes_santa_isabel",
+      "displayName": "Top Infrações por Tipo de Veículo — Santa Isabel",
+      "config": {
+        "source": "WITH agg AS (\n  SELECT t.TIPO_VEICULO AS tipo_veiculo,\n         i.CODIGO_INFRACAO AS codigo_infracao,\n         COALESCE(i.DESCRICAO_INFRACAO, 'DESCONHECIDA') AS descricao_infracao,\n         SUM(g.QUANTIDADE) AS total_por_infracao\n  FROM workspace.multas_analytics.gold_multas g\n  JOIN workspace.multas_analytics.municipios m\n    ON g.ID_MUNICIPIO = m.ID_MUNICIPIO\n  JOIN workspace.multas_analytics.tipos_veiculo t\n    ON g.ID_TIPO_VEICULO = t.ID_TIPO_VEICULO\n  LEFT JOIN workspace.multas_analytics.infracoes i\n    ON g.CODIGO_INFRACAO = i.CODIGO_INFRACAO\n  WHERE m.MUNICIPIO = 'SANTA ISABEL'\n  GROUP BY t.TIPO_VEICULO, i.CODIGO_INFRACAO, COALESCE(i.DESCRICAO_INFRACAO, 'DESCONHECIDA')\n), ranked AS (\n  SELECT tipo_veiculo, codigo_infracao, descricao_infracao, total_por_infracao,\n         ROW_NUMBER() OVER (PARTITION BY tipo_veiculo ORDER BY total_por_infracao DESC) AS ranking\n  FROM agg\n) SELECT tipo_veiculo, codigo_infracao, descricao_infracao, total_por_infracao, ranking FROM ranked WHERE ranking <= 10",
+        "measures": [
+          {
+            "name": "total_multas",
+            "expr": "SUM(total_por_infracao)",
+            "displayName": "Total de Multas"
+          }
+        ],
+        "version": "1.1",
+        "comment": "Top 10 infrações mais cometidas por tipo de veículo no município de Santa Isabel (todas as situações, pagas e vencidas)",
+        "dimensions": [
+          {
+            "name": "tipo_veiculo",
+            "expr": "tipo_veiculo"
+          },
+          {
+            "name": "codigo_infracao",
+            "expr": "codigo_infracao"
+          },
+          {
+            "name": "descricao_infracao",
+            "expr": "descricao_infracao"
+          },
+          {
+            "name": "ranking",
+            "expr": "ranking"
+          }
+        ]
+      }
+    }
+  ],
+  "pages": [
+    {
+      "name": "19bdd6ab",
+      "displayName": "Guarulhos",
+      "layout": [
+        {
+          "widget": {
+            "name": "top_infracoes_carros",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_infracoes_guarulhos",
+                  "fields": [
+                    {
+                      "name": "measure(total_multas)",
+                      "expression": "MEASURE(`total_multas`)"
+                    },
+                    {
+                      "name": "descricao_infracao",
+                      "expression": "`descricao_infracao`"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`tipo_veiculo` IN ('AUTOMOVEL')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Top 10 Infrações por Carros em Guarulhos"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "measure(total_multas)",
+                  "displayName": "Multas",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "descricao_infracao",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "top_infracoes_motos",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_infracoes_guarulhos",
+                  "fields": [
+                    {
+                      "name": "measure(total_multas)",
+                      "expression": "MEASURE(`total_multas`)"
+                    },
+                    {
+                      "name": "descricao_infracao",
+                      "expression": "`descricao_infracao`"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`tipo_veiculo` IN ('MOTOCICLO')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Top 10 Infrações por Motos em Guarulhos",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "measure(total_multas)",
+                  "displayName": "Multas",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "descricao_infracao",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 0,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "valor_medio_mensal",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "multas_guarulhos",
+                  "fields": [
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    },
+                    {
+                      "name": "measure(valor_medio_multa)",
+                      "expression": "MEASURE(`valor_medio_multa`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`status_multa` IN ('PAGA')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Valor Médio de Multas Pagas por Mês em Guarulhos"
+              },
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "displayName": "Mês",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(valor_medio_multa)",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "vencidas_por_tipo",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "multas_guarulhos",
+                  "fields": [
+                    {
+                      "name": "measure(total_multas)",
+                      "expression": "MEASURE(`total_multas`)"
+                    },
+                    {
+                      "name": "tipo_veiculo",
+                      "expression": "`tipo_veiculo`"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`status_multa` IN ('VENCIDA')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Multas Vencidas por Tipo de Veículo em Guarulhos"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "measure(total_multas)",
+                  "displayName": "Multas vencidas",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "tipo_veiculo",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 12,
+            "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "santa_isabel",
+      "displayName": "Santa Isabel",
+      "layout": [
+        {
+          "widget": {
+            "name": "top_infracoes_motos",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_infracoes_santa_isabel",
+                  "fields": [
+                    {
+                      "name": "measure(total_multas)",
+                      "expression": "MEASURE(`total_multas`)"
+                    },
+                    {
+                      "name": "descricao_infracao",
+                      "expression": "`descricao_infracao`"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`tipo_veiculo` IN ('MOTOCICLO')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Top 10 Infrações por Motos em Santa Isabel",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "measure(total_multas)",
+                  "displayName": "Multas",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "descricao_infracao",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 0,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "valor_medio_mensal",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "multas_santa_isabel",
+                  "fields": [
+                    {
+                      "name": "mes",
+                      "expression": "`mes`"
+                    },
+                    {
+                      "name": "measure(valor_medio_multa)",
+                      "expression": "MEASURE(`valor_medio_multa`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`status_multa` IN ('PAGA')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Valor Médio de Multas Pagas por Mês em Santa Isabel"
+              },
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "mes",
+                  "displayName": "Mês",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(valor_medio_multa)",
+                  "format": {
+                    "abbreviation": "none",
+                    "currencyCode": "BRL",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "exact"
+                    },
+                    "type": "number-currency"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "vencidas_por_tipo",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "multas_santa_isabel",
+                  "fields": [
+                    {
+                      "name": "measure(total_multas)",
+                      "expression": "MEASURE(`total_multas`)"
+                    },
+                    {
+                      "name": "tipo_veiculo",
+                      "expression": "`tipo_veiculo`"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`status_multa` IN ('VENCIDA')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Multas Vencidas por Tipo de Veículo em Santa Isabel"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "measure(total_multas)",
+                  "displayName": "Multas vencidas",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "tipo_veiculo",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 12,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "top_infracoes_carros",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_infracoes_santa_isabel",
+                  "fields": [
+                    {
+                      "name": "measure(total_multas)",
+                      "expression": "MEASURE(`total_multas`)"
+                    },
+                    {
+                      "name": "descricao_infracao",
+                      "expression": "`descricao_infracao`"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`tipo_veiculo` IN ('AUTOMOVEL')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Top 10 Infrações por Carros em Santa Isabel"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "measure(total_multas)",
+                  "displayName": "Multas",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "descricao_infracao",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}
